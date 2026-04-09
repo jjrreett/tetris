@@ -258,6 +258,7 @@ struct App {
     next_queue: VecDeque<TetrominoShape>,
     held_shape: Option<TetrominoShape>,
     hold_used_this_turn: bool,
+    grounded_since: Option<std::time::Instant>,
 }
 
 impl App {
@@ -274,6 +275,7 @@ impl App {
             next_queue: VecDeque::new(),
             held_shape: None,
             hold_used_this_turn: false,
+            grounded_since: None,
         }
     }
 
@@ -357,6 +359,7 @@ impl App {
         let shape = self.next_shape();
         if self.spawn_piece_from_shape(shape) {
             self.hold_used_this_turn = false;
+            self.grounded_since = None;
         }
     }
 
@@ -420,6 +423,41 @@ impl App {
 
     fn try_offset_position(pos: Vec2<isize>, dx: isize, dy: isize) -> Option<Vec2<isize>> {
         Some(Vec2::new(pos.x + dx, pos.y + dy))
+    }
+
+    fn is_active_piece_grounded(&self) -> bool {
+        let Some(ap) = self.game_board.active_peice else {
+            return false;
+        };
+        let candidate = Vec2::new(ap.pos.x, ap.pos.y + 1);
+        !self
+            .game_board
+            .is_valid_position(candidate, ap.tetromino)
+    }
+
+    fn lock_delay_duration() -> std::time::Duration {
+        std::time::Duration::from_millis(500)
+    }
+
+    fn refresh_grounded_since(&mut self) {
+        if self.game_board.active_peice.is_none() {
+            self.grounded_since = None;
+            return;
+        }
+        if self.is_active_piece_grounded() {
+            if self.grounded_since.is_none() {
+                self.grounded_since = Some(std::time::Instant::now());
+            }
+        } else {
+            self.grounded_since = None;
+        }
+    }
+
+    fn should_lock_now(
+        grounded_since: std::time::Instant,
+        lock_delay: std::time::Duration,
+    ) -> bool {
+        grounded_since.elapsed() >= lock_delay
     }
 
     fn try_rotate_active_piece(&mut self, direction: MoveDirection) -> bool {
@@ -488,24 +526,38 @@ impl App {
                         Action::MovePiece(direction) => {
                             match direction {
                                 MoveDirection::Left => {
-                                    self.try_move_active_piece(-1, 0);
+                                    if self.try_move_active_piece(-1, 0) {
+                                        self.grounded_since = None;
+                                        self.refresh_grounded_since();
+                                    }
                                 }
                                 MoveDirection::Right => {
-                                    self.try_move_active_piece(1, 0);
+                                    if self.try_move_active_piece(1, 0) {
+                                        self.grounded_since = None;
+                                        self.refresh_grounded_since();
+                                    }
                                 }
                                 MoveDirection::Down => {
                                     last_gravity_frame_update = std::time::Instant::now();
                                     if self.try_move_active_piece(0, 1) {
                                         self.score += App::score_for_soft_drop_cells(1);
+                                        self.grounded_since = None;
+                                        self.refresh_grounded_since();
                                     } else {
-                                        self.lock_active_piece_and_spawn();
+                                        self.refresh_grounded_since();
                                     }
                                 }
                                 MoveDirection::CCW => {
-                                    self.try_rotate_active_piece(MoveDirection::CCW);
+                                    if self.try_rotate_active_piece(MoveDirection::CCW) {
+                                        self.grounded_since = None;
+                                        self.refresh_grounded_since();
+                                    }
                                 }
                                 MoveDirection::CW => {
-                                    self.try_rotate_active_piece(MoveDirection::CW);
+                                    if self.try_rotate_active_piece(MoveDirection::CW) {
+                                        self.grounded_since = None;
+                                        self.refresh_grounded_since();
+                                    }
                                 }
                                 MoveDirection::FirmDrop => {
                                     let mut dropped_cells = 0usize;
@@ -515,6 +567,7 @@ impl App {
                                     self.score += App::score_for_firm_drop_cells(dropped_cells);
                                     if self.game_board.active_peice.is_some() {
                                         self.lock_active_piece_and_spawn();
+                                        self.grounded_since = None;
                                     }
                                 }
                             }
@@ -530,8 +583,16 @@ impl App {
             // Gravity handling
             if last_gravity_frame_update.elapsed() >= self.gravity_frame_rate() {
                 if self.game_board.active_peice.is_some() {
-                    if !self.try_move_active_piece(0, 1) {
-                        self.lock_active_piece_and_spawn();
+                    if self.try_move_active_piece(0, 1) {
+                        self.grounded_since = None;
+                    } else {
+                        self.refresh_grounded_since();
+                        if let Some(grounded_since) = self.grounded_since {
+                            if App::should_lock_now(grounded_since, App::lock_delay_duration()) {
+                                self.lock_active_piece_and_spawn();
+                                self.grounded_since = None;
+                            }
+                        }
                     }
                 }
 
@@ -928,5 +989,19 @@ mod tests {
             App::gravity_frame_rate_for_level(100),
             std::time::Duration::from_millis(100)
         );
+    }
+
+    #[test]
+    fn lock_delay_has_expected_duration() {
+        assert_eq!(App::lock_delay_duration(), std::time::Duration::from_millis(500));
+    }
+
+    #[test]
+    fn lock_delay_threshold_check_works() {
+        let now = std::time::Instant::now();
+        let short = now - std::time::Duration::from_millis(100);
+        let long = now - std::time::Duration::from_millis(700);
+        assert!(!App::should_lock_now(short, App::lock_delay_duration()));
+        assert!(App::should_lock_now(long, App::lock_delay_duration()));
     }
 }
