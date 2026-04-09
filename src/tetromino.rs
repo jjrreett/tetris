@@ -25,6 +25,7 @@ impl Colors {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MoveDirection {
     Down,
     Left,
@@ -34,7 +35,7 @@ pub enum MoveDirection {
     FirmDrop,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TetrominoRotation {
     Zero,
     Ninety,
@@ -42,7 +43,7 @@ pub enum TetrominoRotation {
     TwoSeventy,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TetrominoShape {
     T,
     L,
@@ -251,34 +252,66 @@ impl Tetromino {
         }
     }
 
-    pub fn rotate(self, direction: MoveDirection) -> Tetromino {
+    pub fn next_rotation(self, direction: MoveDirection) -> TetrominoRotation {
         match (direction, self.rotation) {
-            (MoveDirection::CW, TetrominoRotation::Zero) => {
-                Tetromino::new(self.shape, TetrominoRotation::Ninety)
-            }
-            (MoveDirection::CW, TetrominoRotation::Ninety) => {
-                Tetromino::new(self.shape, TetrominoRotation::OneEighty)
-            }
-            (MoveDirection::CW, TetrominoRotation::OneEighty) => {
-                Tetromino::new(self.shape, TetrominoRotation::TwoSeventy)
-            }
-            (MoveDirection::CW, TetrominoRotation::TwoSeventy) => {
-                Tetromino::new(self.shape, TetrominoRotation::Zero)
-            }
-            (MoveDirection::CCW, TetrominoRotation::Zero) => {
-                Tetromino::new(self.shape, TetrominoRotation::TwoSeventy)
-            }
-            (MoveDirection::CCW, TetrominoRotation::Ninety) => {
-                Tetromino::new(self.shape, TetrominoRotation::Zero)
-            }
-            (MoveDirection::CCW, TetrominoRotation::OneEighty) => {
-                Tetromino::new(self.shape, TetrominoRotation::Ninety)
-            }
-            (MoveDirection::CCW, TetrominoRotation::TwoSeventy) => {
-                Tetromino::new(self.shape, TetrominoRotation::OneEighty)
-            }
-            (_, _) => self,
+            (MoveDirection::CW, TetrominoRotation::Zero) => TetrominoRotation::Ninety,
+            (MoveDirection::CW, TetrominoRotation::Ninety) => TetrominoRotation::OneEighty,
+            (MoveDirection::CW, TetrominoRotation::OneEighty) => TetrominoRotation::TwoSeventy,
+            (MoveDirection::CW, TetrominoRotation::TwoSeventy) => TetrominoRotation::Zero,
+            (MoveDirection::CCW, TetrominoRotation::Zero) => TetrominoRotation::TwoSeventy,
+            (MoveDirection::CCW, TetrominoRotation::Ninety) => TetrominoRotation::Zero,
+            (MoveDirection::CCW, TetrominoRotation::OneEighty) => TetrominoRotation::Ninety,
+            (MoveDirection::CCW, TetrominoRotation::TwoSeventy) => TetrominoRotation::OneEighty,
+            (_, _) => self.rotation,
         }
+    }
+
+    pub fn rotate(self, direction: MoveDirection) -> Tetromino {
+        Tetromino::new(self.shape, self.next_rotation(direction))
+    }
+
+    pub fn srs_kicks(self, direction: MoveDirection) -> &'static [(isize, isize); 5] {
+        let from = self.rotation;
+        let to = self.next_rotation(direction);
+        if from == to {
+            return &[(0, 0), (0, 0), (0, 0), (0, 0), (0, 0)];
+        }
+        match self.shape {
+            TetrominoShape::O => &[(0, 0), (0, 0), (0, 0), (0, 0), (0, 0)],
+            TetrominoShape::I => i_kicks(from, to),
+            _ => jlstz_kicks(from, to),
+        }
+    }
+}
+
+// SRS kick offsets adapted for screen coordinates (x right positive, y down positive).
+fn jlstz_kicks(from: TetrominoRotation, to: TetrominoRotation) -> &'static [(isize, isize); 5] {
+    use TetrominoRotation as R;
+    match (from, to) {
+        (R::Zero, R::Ninety) => &[(0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)],
+        (R::Ninety, R::Zero) => &[(0, 0), (1, 0), (1, 1), (0, -2), (1, -2)],
+        (R::Ninety, R::OneEighty) => &[(0, 0), (1, 0), (1, 1), (0, -2), (1, -2)],
+        (R::OneEighty, R::Ninety) => &[(0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)],
+        (R::OneEighty, R::TwoSeventy) => &[(0, 0), (1, 0), (1, -1), (0, 2), (1, 2)],
+        (R::TwoSeventy, R::OneEighty) => &[(0, 0), (-1, 0), (-1, 1), (0, -2), (-1, -2)],
+        (R::TwoSeventy, R::Zero) => &[(0, 0), (-1, 0), (-1, 1), (0, -2), (-1, -2)],
+        (R::Zero, R::TwoSeventy) => &[(0, 0), (1, 0), (1, -1), (0, 2), (1, 2)],
+        _ => &[(0, 0), (0, 0), (0, 0), (0, 0), (0, 0)],
+    }
+}
+
+fn i_kicks(from: TetrominoRotation, to: TetrominoRotation) -> &'static [(isize, isize); 5] {
+    use TetrominoRotation as R;
+    match (from, to) {
+        (R::Zero, R::Ninety) => &[(0, 0), (-2, 0), (1, 0), (-2, 1), (1, -2)],
+        (R::Ninety, R::Zero) => &[(0, 0), (2, 0), (-1, 0), (2, -1), (-1, 2)],
+        (R::Ninety, R::OneEighty) => &[(0, 0), (-1, 0), (2, 0), (-1, -2), (2, 1)],
+        (R::OneEighty, R::Ninety) => &[(0, 0), (1, 0), (-2, 0), (1, 2), (-2, -1)],
+        (R::OneEighty, R::TwoSeventy) => &[(0, 0), (2, 0), (-1, 0), (2, -1), (-1, 2)],
+        (R::TwoSeventy, R::OneEighty) => &[(0, 0), (-2, 0), (1, 0), (-2, 1), (1, -2)],
+        (R::TwoSeventy, R::Zero) => &[(0, 0), (1, 0), (-2, 0), (1, 2), (-2, -1)],
+        (R::Zero, R::TwoSeventy) => &[(0, 0), (-1, 0), (2, 0), (-1, -2), (2, 1)],
+        _ => &[(0, 0), (0, 0), (0, 0), (0, 0), (0, 0)],
     }
 }
 
@@ -375,5 +408,26 @@ mod tests {
                 assert_eq!(actual, expected);
             }
         }
+    }
+
+    #[test]
+    fn srs_kick_samples_match_expected_offsets() {
+        let t0 = Tetromino::new(TetrominoShape::T, TetrominoRotation::Zero);
+        assert_eq!(
+            t0.srs_kicks(MoveDirection::CW),
+            &[(0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)]
+        );
+
+        let t90 = Tetromino::new(TetrominoShape::T, TetrominoRotation::Ninety);
+        assert_eq!(
+            t90.srs_kicks(MoveDirection::CCW),
+            &[(0, 0), (1, 0), (1, 1), (0, -2), (1, -2)]
+        );
+
+        let i0 = Tetromino::new(TetrominoShape::I, TetrominoRotation::Zero);
+        assert_eq!(
+            i0.srs_kicks(MoveDirection::CW),
+            &[(0, 0), (-2, 0), (1, 0), (-2, 1), (1, -2)]
+        );
     }
 }
