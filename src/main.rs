@@ -133,6 +133,19 @@ impl GameBoard {
 
         cleared
     }
+
+    fn ghost_position(&self, ap: ActivePiece) -> Vec2<isize> {
+        let mut ghost_pos = ap.pos;
+        loop {
+            let candidate = Vec2::new(ghost_pos.x, ghost_pos.y + 1);
+            if self.is_valid_position(candidate, ap.tetromino) {
+                ghost_pos = candidate;
+            } else {
+                break;
+            }
+        }
+        ghost_pos
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -211,6 +224,31 @@ impl<'a> widgets::Widget for GameBoard {
                 }
                 None => {}
             };
+        }
+        if let Some(ap) = self.active_peice {
+            let ghost_pos = self.ghost_position(ap);
+            if ghost_pos != ap.pos {
+                for (grid_y, grid_x) in ap.tetromino.blocks.iter() {
+                    for (tile_y, tile_x) in (0..TILE_SIZE.y).cartesian_product(0..TILE_SIZE.x) {
+                        let Some(pos_on_grid_y) = grid_y.checked_add_signed(ghost_pos.y) else {
+                            continue;
+                        };
+                        let Some(pos_on_grid_x) = grid_x.checked_add_signed(ghost_pos.x) else {
+                            continue;
+                        };
+                        let (char_y, char_x) =
+                            (pos_on_grid_y * TILE_SIZE.y, pos_on_grid_x * TILE_SIZE.x);
+                        let (buf_y, buf_x) = (
+                            area.top() + (char_y + tile_y) as u16,
+                            area.left() + (char_x + tile_x) as u16,
+                        );
+                        let character = TILE_CHARS[tile_y][tile_x];
+                        buf.get_mut(buf_x, buf_y)
+                            .set_symbol(&character.to_string())
+                            .set_fg(tui::Color::DarkGray);
+                    }
+                }
+            }
         }
         if let Some(ap) = self.active_peice {
             for (grid_y, grid_x) in ap.tetromino.blocks.iter() {
@@ -1003,5 +1041,31 @@ mod tests {
         let long = now - std::time::Duration::from_millis(700);
         assert!(!App::should_lock_now(short, App::lock_delay_duration()));
         assert!(App::should_lock_now(long, App::lock_delay_duration()));
+    }
+
+    #[test]
+    fn ghost_piece_drops_to_floor_on_empty_board() {
+        let board = GameBoard::new();
+        let ap = ActivePiece {
+            pos: Vec2::new(3, 0),
+            tetromino: Tetromino::new(TetrominoShape::O, TetrominoRotation::Zero),
+        };
+        let ghost = board.ghost_position(ap);
+        assert_eq!(ghost.y, (GAME_SIZE.y - 2) as isize);
+        assert_eq!(ghost.x, 3);
+    }
+
+    #[test]
+    fn ghost_piece_stops_above_stack() {
+        let mut board = GameBoard::new();
+        board.grid[10][3] = Some(Colors::Blue);
+
+        let ap = ActivePiece {
+            pos: Vec2::new(3, 0),
+            tetromino: Tetromino::new(TetrominoShape::O, TetrominoRotation::Zero),
+        };
+        let ghost = board.ghost_position(ap);
+        assert_eq!(ghost.y, 8);
+        assert_eq!(ghost.x, 3);
     }
 }
