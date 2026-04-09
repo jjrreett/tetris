@@ -1,4 +1,4 @@
-use rand::Rng;
+use rand::seq::SliceRandom;
 use ratatui::prelude as tui;
 
 #[derive(Clone, Copy)]
@@ -55,8 +55,8 @@ pub enum TetrominoShape {
 }
 
 impl TetrominoShape {
-    pub fn pick_random_shape() -> TetrominoShape {
-        let shapes = [
+    pub fn all_shapes() -> [TetrominoShape; 7] {
+        [
             TetrominoShape::O,
             TetrominoShape::I,
             TetrominoShape::T,
@@ -64,12 +64,15 @@ impl TetrominoShape {
             TetrominoShape::Z,
             TetrominoShape::J,
             TetrominoShape::L,
-        ];
-
-        let mut rng = rand::thread_rng();
-        let random_shape = shapes[rng.gen_range(0..shapes.len())];
-        random_shape
+        ]
     }
+
+    pub fn shuffled_bag() -> [TetrominoShape; 7] {
+        let mut bag = TetrominoShape::all_shapes();
+        bag.shuffle(&mut rand::thread_rng());
+        bag
+    }
+
 }
 
 #[derive(Clone, Copy)]
@@ -429,5 +432,25 @@ mod tests {
             i0.srs_kicks(MoveDirection::CW),
             &[(0, 0), (-2, 0), (1, 0), (-2, 1), (1, -2)]
         );
+    }
+
+    #[test]
+    fn shuffled_bag_has_each_shape_exactly_once() {
+        let bag = TetrominoShape::shuffled_bag();
+        let mut seen = [false; 7];
+        for shape in bag {
+            let idx = match shape {
+                TetrominoShape::T => 0,
+                TetrominoShape::L => 1,
+                TetrominoShape::J => 2,
+                TetrominoShape::S => 3,
+                TetrominoShape::Z => 4,
+                TetrominoShape::I => 5,
+                TetrominoShape::O => 6,
+            };
+            assert!(!seen[idx], "duplicate shape found in bag");
+            seen[idx] = true;
+        }
+        assert!(seen.into_iter().all(|x| x));
     }
 }

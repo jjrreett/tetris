@@ -155,6 +155,7 @@ struct App {
     game_board: GameBoard,
     should_quit: bool,
     debug_text: String,
+    shape_bag: Vec<TetrominoShape>,
 }
 
 impl App {
@@ -163,6 +164,7 @@ impl App {
             game_board: GameBoard::new(),
             should_quit: false,
             debug_text: String::from("Hello Wold\n"),
+            shape_bag: Vec::new(),
         }
     }
 
@@ -194,10 +196,19 @@ impl App {
         Ok(None) // Return Ok(None) if no event is detected or if the event is not a key press
     }
 
+    fn next_shape(&mut self) -> TetrominoShape {
+        if self.shape_bag.is_empty() {
+            self.shape_bag = TetrominoShape::shuffled_bag().to_vec();
+        }
+        self.shape_bag
+            .pop()
+            .expect("shape bag should never be empty after refill")
+    }
+
     fn spawn_piece(&mut self) {
         let new_ap = ActivePiece {
             pos: Vec2::new(3isize, 0isize),
-            tetromino: Tetromino::new(TetrominoShape::pick_random_shape(), TetrominoRotation::Zero),
+            tetromino: Tetromino::new(self.next_shape(), TetrominoRotation::Zero),
         };
 
         if self
