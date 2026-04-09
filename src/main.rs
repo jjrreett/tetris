@@ -279,15 +279,24 @@ impl<'a> widgets::Widget for GameBoard {
 
 enum Action {
     Quit,
+    StartOrRestart,
     DebugDrawCurrentPiece,
     MovePiece(MoveDirection),
     HoldPiece,
     ToggleKickDebug,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AppPhase {
+    Start,
+    Playing,
+    GameOver,
+}
+
 struct App {
     game_board: GameBoard,
     should_quit: bool,
+    phase: AppPhase,
     debug_text: String,
     score: u32,
     lines_cleared: u32,
@@ -307,7 +316,8 @@ impl App {
         App {
             game_board: GameBoard::new(),
             should_quit: false,
-            debug_text: String::from("Hello Wold\n"),
+            phase: AppPhase::Start,
+            debug_text: String::from("Press Enter to start"),
             score: 0,
             lines_cleared: 0,
             combo_streak: -1,
@@ -331,6 +341,8 @@ impl App {
                 if key.kind == c_event::KeyEventKind::Press {
                     return Ok(match key.code {
                         c_event::KeyCode::Char('q') => Some(Action::Quit),
+                        c_event::KeyCode::Enter => Some(Action::StartOrRestart),
+                        c_event::KeyCode::Char('r') => Some(Action::StartOrRestart),
                         c_event::KeyCode::Char('d') => Some(Action::DebugDrawCurrentPiece),
                         c_event::KeyCode::Char('h') => Some(Action::MovePiece(MoveDirection::Left)),
                         c_event::KeyCode::Char('j') => Some(Action::MovePiece(MoveDirection::Down)),
@@ -393,8 +405,8 @@ impl App {
             true
         } else {
             self.game_board.active_peice = None;
-            self.debug_text = String::from("Game over: spawn blocked\nPress q to quit");
-            self.should_quit = true;
+            self.phase = AppPhase::GameOver;
+            self.debug_text = String::from("Game over: spawn blocked\nPress Enter or r to restart");
             false
         }
     }
@@ -405,6 +417,23 @@ impl App {
             self.hold_used_this_turn = false;
             self.grounded_since = None;
         }
+    }
+
+    fn reset_run(&mut self) {
+        self.game_board = GameBoard::new();
+        self.score = 0;
+        self.lines_cleared = 0;
+        self.combo_streak = -1;
+        self.back_to_back_active = false;
+        self.shape_bag.clear();
+        self.next_queue.clear();
+        self.held_shape = None;
+        self.hold_used_this_turn = false;
+        self.grounded_since = None;
+        self.last_kick_debug = String::from("No kick attempts yet");
+        self.debug_text = String::from("Run started");
+        self.phase = AppPhase::Playing;
+        self.spawn_piece();
     }
 
     fn lock_active_piece_and_spawn(&mut self) {
@@ -583,19 +612,30 @@ impl App {
                 if let Some(action) = self.get_user_input()? {
                     match action {
                         Action::Quit => self.should_quit = true,
-                        Action::DebugDrawCurrentPiece => {
-                            self.lock_active_piece_and_spawn();
+                        Action::StartOrRestart => {
+                            self.reset_run();
                             needs_redraw = true;
                         }
+                        Action::DebugDrawCurrentPiece => {
+                            if self.phase == AppPhase::Playing {
+                                self.lock_active_piece_and_spawn();
+                                needs_redraw = true;
+                            }
+                        }
                         Action::HoldPiece => {
-                            self.hold_active_piece();
-                            needs_redraw = true;
+                            if self.phase == AppPhase::Playing {
+                                self.hold_active_piece();
+                                needs_redraw = true;
+                            }
                         }
                         Action::ToggleKickDebug => {
                             self.show_kick_debug = !self.show_kick_debug;
                             needs_redraw = true;
                         }
                         Action::MovePiece(direction) => {
+                            if self.phase != AppPhase::Playing {
+                                continue;
+                            }
                             match direction {
                                 MoveDirection::Left => {
                                     if self.try_move_active_piece(-1, 0) {
@@ -653,7 +693,9 @@ impl App {
             // If a move action occured, recompute ghost block
 
             // Gravity handling
-            if last_gravity_frame_update.elapsed() >= self.gravity_frame_rate() {
+            if self.phase == AppPhase::Playing
+                && last_gravity_frame_update.elapsed() >= self.gravity_frame_rate()
+            {
                 if self.game_board.active_peice.is_some() {
                     if self.try_move_active_piece(0, 1) {
                         self.grounded_since = None;
@@ -794,6 +836,30 @@ impl App {
             right,
         );
         frame.render_widget(self.game_board, board_layout);
+
+        if self.phase == AppPhase::Start || self.phase == AppPhase::GameOver {
+            let (title, body) = if self.phase == AppPhase::Start {
+                (
+                    "Tetris",
+                    "Press Enter or r to start\nq quits\n\nControls: h/j/l, H/L, c, Space",
+                )
+            } else {
+                (
+                    "Game Over",
+                    "Press Enter or r to restart\nq quits\n\nNice run.",
+                )
+            };
+            let popup = centered_rect(60, 35, frame_area);
+            frame.render_widget(widgets::Clear, popup);
+            frame.render_widget(
+                widgets::Paragraph::new(body).block(
+                    widgets::Block::default()
+                        .title(title)
+                        .borders(widgets::Borders::ALL),
+                ),
+                popup,
+            );
+        }
     }
 
     fn queue_board_widget(&self) -> QueueBoard {
@@ -883,6 +949,26 @@ impl App {
             _ => "-",
         }
     }
+}
+
+fn centered_rect(percent_x: u16, percent_y: u16, r: tui::Rect) -> tui::Rect {
+    let popup_layout = tui::Layout::default()
+        .direction(tui::Direction::Vertical)
+        .constraints([
+            tui::Constraint::Percentage((100 - percent_y) / 2),
+            tui::Constraint::Percentage(percent_y),
+            tui::Constraint::Percentage((100 - percent_y) / 2),
+        ])
+        .split(r);
+
+    tui::Layout::default()
+        .direction(tui::Direction::Horizontal)
+        .constraints([
+            tui::Constraint::Percentage((100 - percent_x) / 2),
+            tui::Constraint::Percentage(percent_x),
+            tui::Constraint::Percentage((100 - percent_x) / 2),
+        ])
+        .split(popup_layout[1])[1]
 }
 
 fn initialize_panic_handler() {
