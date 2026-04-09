@@ -50,6 +50,7 @@ struct GameBoard {
     grid: [[Option<Colors>; GAME_SIZE.x]; GAME_SIZE.y],
     grid_dims_chars: Vec2<usize>,
     active_peice: Option<ActivePiece>,
+    flash_rows: [bool; GAME_SIZE.y],
 }
 impl GameBoard {
     fn new() -> Self {
@@ -60,6 +61,7 @@ impl GameBoard {
                 TILE_SIZE.y * GAME_SIZE.y,
             ),
             active_peice: None,
+            flash_rows: [false; GAME_SIZE.y],
         }
     }
     fn grid_tile_buf_iterator(
@@ -132,6 +134,25 @@ impl GameBoard {
         }
 
         cleared
+    }
+
+    fn full_rows(&self) -> Vec<usize> {
+        (0..GAME_SIZE.y)
+            .filter(|row| self.grid[*row].iter().all(|cell| cell.is_some()))
+            .collect()
+    }
+
+    fn set_flash_rows(&mut self, rows: &[usize]) {
+        self.flash_rows = [false; GAME_SIZE.y];
+        for row in rows {
+            if *row < GAME_SIZE.y {
+                self.flash_rows[*row] = true;
+            }
+        }
+    }
+
+    fn clear_flash_rows(&mut self) {
+        self.flash_rows = [false; GAME_SIZE.y];
     }
 
     fn ghost_position(&self, ap: ActivePiece) -> Vec2<isize> {
@@ -217,7 +238,11 @@ impl<'a> widgets::Widget for GameBoard {
             match self.grid[grid_y][grid_x] {
                 Some(monomino) => {
                     let character = TILE_CHARS[tile_y][tile_x];
-                    let color = monomino.to_tui_color();
+                    let color = if self.flash_rows[grid_y] {
+                        tui::Color::White
+                    } else {
+                        monomino.to_tui_color()
+                    };
                     buf.get_mut(buf_x, buf_y)
                         .set_symbol(&character.to_string())
                         .set_fg(color);
@@ -309,6 +334,7 @@ struct App {
     grounded_since: Option<std::time::Instant>,
     show_kick_debug: bool,
     last_kick_debug: String,
+    line_flash_started: Option<std::time::Instant>,
 }
 
 impl App {
@@ -329,6 +355,7 @@ impl App {
             grounded_since: None,
             show_kick_debug: false,
             last_kick_debug: String::from("No kick attempts yet"),
+            line_flash_started: None,
         }
     }
 
@@ -431,6 +458,7 @@ impl App {
         self.hold_used_this_turn = false;
         self.grounded_since = None;
         self.last_kick_debug = String::from("No kick attempts yet");
+        self.line_flash_started = None;
         self.debug_text = String::from("Run started");
         self.phase = AppPhase::Playing;
         self.spawn_piece();
@@ -439,18 +467,15 @@ impl App {
     fn lock_active_piece_and_spawn(&mut self) {
         if let Some(ap) = self.game_board.active_peice {
             self.game_board.draw_to_board(ap.pos, ap.tetromino);
-            let cleared = self.game_board.clear_full_lines();
-            let gained = self.apply_line_clear_outcome(cleared);
-            if cleared > 0 {
-                self.debug_text = format!(
-                    "Cleared {cleared} line(s) (+{gained})\nScore: {}\nLines: {}\nCombo: {}\nB2B: {}",
-                    self.score,
-                    self.lines_cleared,
-                    self.combo_display(),
-                    if self.back_to_back_active { "on" } else { "off" }
-                );
+            self.game_board.active_peice = None;
+            let full_rows = self.game_board.full_rows();
+            if full_rows.is_empty() {
+                self.apply_line_clear_outcome(0);
+                self.spawn_piece();
+            } else {
+                self.game_board.set_flash_rows(&full_rows);
+                self.line_flash_started = Some(std::time::Instant::now());
             }
-            self.spawn_piece();
         }
     }
 
@@ -531,6 +556,10 @@ impl App {
         lock_delay: std::time::Duration,
     ) -> bool {
         grounded_since.elapsed() >= lock_delay
+    }
+
+    fn line_flash_duration() -> std::time::Duration {
+        std::time::Duration::from_millis(120)
     }
 
     fn try_rotate_active_piece(&mut self, direction: MoveDirection) -> bool {
@@ -691,6 +720,24 @@ impl App {
             }
 
             // If a move action occured, recompute ghost block
+
+            if let Some(start) = self.line_flash_started {
+                if start.elapsed() >= App::line_flash_duration() {
+                    let cleared = self.game_board.clear_full_lines();
+                    self.game_board.clear_flash_rows();
+                    self.line_flash_started = None;
+                    let gained = self.apply_line_clear_outcome(cleared);
+                    self.debug_text = format!(
+                        "Cleared {cleared} line(s) (+{gained})\nScore: {}\nLines: {}\nCombo: {}\nB2B: {}",
+                        self.score,
+                        self.lines_cleared,
+                        self.combo_display(),
+                        if self.back_to_back_active { "on" } else { "off" }
+                    );
+                    self.spawn_piece();
+                    needs_redraw = true;
+                }
+            }
 
             // Gravity handling
             if self.phase == AppPhase::Playing
@@ -1200,5 +1247,16 @@ mod tests {
         let ghost = board.ghost_position(ap);
         assert_eq!(ghost.y, 8);
         assert_eq!(ghost.x, 3);
+    }
+
+    #[test]
+    fn full_rows_detection_finds_only_complete_rows() {
+        let mut board = GameBoard::new();
+        board.grid[0] = [Some(Colors::Blue); GAME_SIZE.x];
+        board.grid[2][0] = Some(Colors::Red);
+        board.grid[5] = [Some(Colors::Green); GAME_SIZE.x];
+
+        let rows = board.full_rows();
+        assert_eq!(rows, vec![0, 5]);
     }
 }
