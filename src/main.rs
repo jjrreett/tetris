@@ -77,6 +77,21 @@ impl GameBoard {
             self.grid[grid_y][grid_x] = Some(tetromino.color);
         }
     }
+
+    fn is_valid_position(&self, pos: Vec2<usize>, tetromino: Tetromino) -> bool {
+        tetromino.blocks.iter().all(|(block_y, block_x)| {
+            let Some(grid_y) = block_y.checked_add(pos.y) else {
+                return false;
+            };
+            let Some(grid_x) = block_x.checked_add(pos.x) else {
+                return false;
+            };
+            if grid_y >= GAME_SIZE.y || grid_x >= GAME_SIZE.x {
+                return false;
+            }
+            self.grid[grid_y][grid_x].is_none()
+        })
+    }
 }
 
 impl<'a> widgets::Widget for GameBoard {
@@ -155,12 +170,79 @@ impl App {
                         }
                         c_event::KeyCode::Char('H') => Some(Action::MovePiece(MoveDirection::CCW)),
                         c_event::KeyCode::Char('L') => Some(Action::MovePiece(MoveDirection::CW)),
+                        c_event::KeyCode::Char(' ') => {
+                            Some(Action::MovePiece(MoveDirection::FirmDrop))
+                        }
                         _ => None,
                     });
                 }
             }
         }
         Ok(None) // Return Ok(None) if no event is detected or if the event is not a key press
+    }
+
+    fn spawn_piece(&mut self) {
+        let new_ap = ActivePiece {
+            pos: Vec2::new(3, 0),
+            tetromino: Tetromino::new(TetrominoShape::pick_random_shape(), TetrominoRotation::Zero),
+        };
+
+        if self
+            .game_board
+            .is_valid_position(new_ap.pos, new_ap.tetromino)
+        {
+            self.game_board.active_peice = Some(new_ap);
+        } else {
+            self.game_board.active_peice = None;
+            self.debug_text = String::from("Game over: spawn blocked\nPress q to quit");
+            self.should_quit = true;
+        }
+    }
+
+    fn lock_active_piece_and_spawn(&mut self) {
+        if let Some(ap) = self.game_board.active_peice {
+            self.game_board.draw_to_board(ap.pos, ap.tetromino);
+            self.spawn_piece();
+        }
+    }
+
+    fn try_move_active_piece(&mut self, dx: isize, dy: isize) -> bool {
+        let Some(ap) = self.game_board.active_peice else {
+            return false;
+        };
+
+        let next_x = ap.pos.x as isize + dx;
+        let next_y = ap.pos.y as isize + dy;
+        if next_x < 0 || next_y < 0 {
+            return false;
+        }
+
+        let new_pos = Vec2::new(next_x as usize, next_y as usize);
+        if self.game_board.is_valid_position(new_pos, ap.tetromino) {
+            self.game_board.active_peice = Some(ActivePiece {
+                pos: new_pos,
+                tetromino: ap.tetromino,
+            });
+            true
+        } else {
+            false
+        }
+    }
+
+    fn try_rotate_active_piece(&mut self, direction: MoveDirection) -> bool {
+        let Some(ap) = self.game_board.active_peice else {
+            return false;
+        };
+        let new_tetromino = ap.tetromino.rotate(direction);
+        if self.game_board.is_valid_position(ap.pos, new_tetromino) {
+            self.game_board.active_peice = Some(ActivePiece {
+                pos: ap.pos,
+                tetromino: new_tetromino,
+            });
+            true
+        } else {
+            false
+        }
     }
 
     // Logic for making the current piece static and making a new one
@@ -195,66 +277,35 @@ impl App {
                     match action {
                         Action::Quit => self.should_quit = true,
                         Action::DebugDrawCurrentPiece => {
-                            if let Some(ap) = self.game_board.active_peice {
-                                self.game_board.draw_to_board(ap.pos, ap.tetromino);
-                                let new_ap = ActivePiece {
-                                    pos: Vec2::new(3, 0),
-                                    tetromino: Tetromino::new(
-                                        TetrominoShape::pick_random_shape(),
-                                        TetrominoRotation::Zero,
-                                    ),
-                                };
-                                self.game_board.active_peice = Some(new_ap);
-                            }
+                            self.lock_active_piece_and_spawn();
+                            needs_redraw = true;
                         }
                         Action::MovePiece(direction) => {
                             match direction {
                                 MoveDirection::Left => {
-                                    if let Some(ap) = self.game_board.active_peice {
-                                        self.game_board.active_peice = Some(ActivePiece {
-                                            pos: Vec2::new(ap.pos.x - 1, ap.pos.y),
-                                            tetromino: ap.tetromino,
-                                        });
-                                    }
+                                    self.try_move_active_piece(-1, 0);
                                 }
                                 MoveDirection::Right => {
-                                    if let Some(ap) = self.game_board.active_peice {
-                                        self.game_board.active_peice = Some(ActivePiece {
-                                            pos: Vec2::new(ap.pos.x + 1, ap.pos.y),
-                                            tetromino: ap.tetromino,
-                                        });
-                                    }
+                                    self.try_move_active_piece(1, 0);
                                 }
                                 MoveDirection::Down => {
-                                    if let Some(ap) = self.game_board.active_peice {
-                                        last_gravity_frame_update = std::time::Instant::now();
-                                        self.game_board.active_peice = Some(ActivePiece {
-                                            pos: Vec2::new(ap.pos.x, ap.pos.y + 1),
-                                            tetromino: ap.tetromino,
-                                        });
+                                    last_gravity_frame_update = std::time::Instant::now();
+                                    if !self.try_move_active_piece(0, 1) {
+                                        self.lock_active_piece_and_spawn();
                                     }
                                 }
                                 MoveDirection::CCW => {
-                                    if let Some(ap) = self.game_board.active_peice {
-                                        let new_tetromino = ap.tetromino.rotate(MoveDirection::CCW);
-                                        let new_ap = ActivePiece {
-                                            pos: ap.pos,
-                                            tetromino: new_tetromino,
-                                        };
-                                        self.game_board.active_peice = Some(new_ap);
-                                    }
+                                    self.try_rotate_active_piece(MoveDirection::CCW);
                                 }
                                 MoveDirection::CW => {
-                                    if let Some(ap) = self.game_board.active_peice {
-                                        let new_tetromino = ap.tetromino.rotate(MoveDirection::CW);
-                                        let new_ap = ActivePiece {
-                                            pos: ap.pos,
-                                            tetromino: new_tetromino,
-                                        };
-                                        self.game_board.active_peice = Some(new_ap);
+                                    self.try_rotate_active_piece(MoveDirection::CW);
+                                }
+                                MoveDirection::FirmDrop => {
+                                    while self.try_move_active_piece(0, 1) {}
+                                    if self.game_board.active_peice.is_some() {
+                                        self.lock_active_piece_and_spawn();
                                     }
                                 }
-                                MoveDirection::FirmDrop => todo!(),
                             }
                             needs_redraw = true;
                         }
@@ -267,14 +318,10 @@ impl App {
 
             // Gravity handling
             if last_gravity_frame_update.elapsed() >= gravity_frame_rate {
-                if let Some(ap) = self.game_board.active_peice {
-                    let new_ap = ActivePiece {
-                        pos: ap.pos + Vec2::new(0, 1),
-                        tetromino: ap.tetromino,
-                    };
-                    // check if new ap is valid location
-                    // else draw to board, istantiate new peice
-                    self.game_board.active_peice = Some(new_ap);
+                if self.game_board.active_peice.is_some() {
+                    if !self.try_move_active_piece(0, 1) {
+                        self.lock_active_piece_and_spawn();
+                    }
                 }
 
                 last_gravity_frame_update = std::time::Instant::now();
@@ -366,9 +413,12 @@ impl App {
             left,
         );
         frame.render_widget(
-            widgets::Paragraph::new("this is the right block").block(
+            widgets::Paragraph::new(
+                "q: quit\nd: lock+spawn\nh/j/l: left/down/right\nH/L: rotate ccw/cw\nSpace: firm drop",
+            )
+            .block(
                 widgets::Block::default()
-                    .title("right")
+                    .title("controls")
                     .borders(widgets::Borders::ALL),
             ),
             right,
@@ -400,10 +450,7 @@ fn main() -> Result<()> {
     // let mut t = TetrominoShape::get_data(TetrominoShape::L, TetrominoRotation::Zero);
     // t.move_down(5);
 
-    app.game_board.active_peice = Some(ActivePiece {
-        pos: Vec2::new(3, 0),
-        tetromino: Tetromino::new(TetrominoShape::pick_random_shape(), TetrominoRotation::Zero),
-    });
+    app.spawn_piece();
 
     let status = app.game_loop(terminal);
 
