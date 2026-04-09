@@ -490,7 +490,9 @@ impl App {
                                 }
                                 MoveDirection::Down => {
                                     last_gravity_frame_update = std::time::Instant::now();
-                                    if !self.try_move_active_piece(0, 1) {
+                                    if self.try_move_active_piece(0, 1) {
+                                        self.score += App::score_for_soft_drop_cells(1);
+                                    } else {
                                         self.lock_active_piece_and_spawn();
                                     }
                                 }
@@ -501,7 +503,11 @@ impl App {
                                     self.try_rotate_active_piece(MoveDirection::CW);
                                 }
                                 MoveDirection::FirmDrop => {
-                                    while self.try_move_active_piece(0, 1) {}
+                                    let mut dropped_cells = 0usize;
+                                    while self.try_move_active_piece(0, 1) {
+                                        dropped_cells += 1;
+                                    }
+                                    self.score += App::score_for_firm_drop_cells(dropped_cells);
                                     if self.game_board.active_peice.is_some() {
                                         self.lock_active_piece_and_spawn();
                                     }
@@ -660,6 +666,14 @@ impl App {
             _ => 0,
         }
     }
+
+    fn score_for_soft_drop_cells(cells: usize) -> u32 {
+        cells as u32
+    }
+
+    fn score_for_firm_drop_cells(cells: usize) -> u32 {
+        (cells as u32) * 2
+    }
 }
 
 fn initialize_panic_handler() {
@@ -795,5 +809,13 @@ mod tests {
         assert_eq!(App::score_for_line_clear_count(2), 300);
         assert_eq!(App::score_for_line_clear_count(3), 500);
         assert_eq!(App::score_for_line_clear_count(4), 800);
+    }
+
+    #[test]
+    fn drop_scoring_tables_match_expected_values() {
+        assert_eq!(App::score_for_soft_drop_cells(0), 0);
+        assert_eq!(App::score_for_soft_drop_cells(3), 3);
+        assert_eq!(App::score_for_firm_drop_cells(0), 0);
+        assert_eq!(App::score_for_firm_drop_cells(3), 6);
     }
 }
