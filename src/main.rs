@@ -282,6 +282,7 @@ enum Action {
     DebugDrawCurrentPiece,
     MovePiece(MoveDirection),
     HoldPiece,
+    ToggleKickDebug,
 }
 
 struct App {
@@ -297,6 +298,8 @@ struct App {
     held_shape: Option<TetrominoShape>,
     hold_used_this_turn: bool,
     grounded_since: Option<std::time::Instant>,
+    show_kick_debug: bool,
+    last_kick_debug: String,
 }
 
 impl App {
@@ -314,6 +317,8 @@ impl App {
             held_shape: None,
             hold_used_this_turn: false,
             grounded_since: None,
+            show_kick_debug: false,
+            last_kick_debug: String::from("No kick attempts yet"),
         }
     }
 
@@ -338,6 +343,7 @@ impl App {
                             Some(Action::MovePiece(MoveDirection::FirmDrop))
                         }
                         c_event::KeyCode::Char('c') => Some(Action::HoldPiece),
+                        c_event::KeyCode::Char('k') => Some(Action::ToggleKickDebug),
                         _ => None,
                     });
                 }
@@ -504,22 +510,46 @@ impl App {
         };
 
         let new_tetromino = ap.tetromino.rotate(direction);
+        let from = ap.tetromino.rotation;
+        let to = new_tetromino.rotation;
         let kicks = ap.tetromino.srs_kicks(direction);
+        let mut attempts: Vec<String> = Vec::new();
         for (dx, dy) in kicks {
             let Some(candidate_pos) = App::try_offset_position(ap.pos, *dx, *dy) else {
+                attempts.push(format!("({:+},{:+}) -> out", *dx, *dy));
                 continue;
             };
-            if self
+            let valid = self
                 .game_board
-                .is_valid_position(candidate_pos, new_tetromino)
-            {
+                .is_valid_position(candidate_pos, new_tetromino);
+            attempts.push(format!(
+                "({:+},{:+}) -> {}",
+                *dx,
+                *dy,
+                if valid { "ok" } else { "blocked" }
+            ));
+            if valid {
                 self.game_board.active_peice = Some(ActivePiece {
                     pos: candidate_pos,
                     tetromino: new_tetromino,
                 });
+                self.last_kick_debug = format!(
+                    "Kick {} {:?}->{:?}: success\n{}",
+                    App::rotation_direction_name(direction),
+                    from,
+                    to,
+                    attempts.join("\n")
+                );
                 return true;
             }
         }
+        self.last_kick_debug = format!(
+            "Kick {} {:?}->{:?}: failed\n{}",
+            App::rotation_direction_name(direction),
+            from,
+            to,
+            attempts.join("\n")
+        );
         false
     }
 
@@ -559,6 +589,10 @@ impl App {
                         }
                         Action::HoldPiece => {
                             self.hold_active_piece();
+                            needs_redraw = true;
+                        }
+                        Action::ToggleKickDebug => {
+                            self.show_kick_debug = !self.show_kick_debug;
                             needs_redraw = true;
                         }
                         Action::MovePiece(direction) => {
@@ -712,8 +746,13 @@ impl App {
             .constraints([tui::Constraint::Length(queue_area_height), tui::Constraint::Min(0)])
             .split(left);
 
+        let debug_contents = if self.show_kick_debug {
+            format!("{}\n\n-- Kick Debug --\n{}", self.debug_text, self.last_kick_debug)
+        } else {
+            self.debug_text.clone()
+        };
         frame.render_widget(
-            widgets::Paragraph::new(&*self.debug_text).block(
+            widgets::Paragraph::new(debug_contents).block(
                 widgets::Block::default()
                     .title("debug")
                     .borders(widgets::Borders::ALL),
@@ -745,7 +784,7 @@ impl App {
         );
         frame.render_widget(
             widgets::Paragraph::new(
-                "q: quit\nd: lock+spawn\nh/j/l: left/down/right\nH/L: rotate ccw/cw\nSpace: firm drop\nc: hold piece",
+                "q: quit\nd: lock+spawn\nh/j/l: left/down/right\nH/L: rotate ccw/cw\nSpace: firm drop\nc: hold piece\nk: toggle kick debug",
             )
             .block(
                 widgets::Block::default()
@@ -835,6 +874,14 @@ impl App {
 
     fn gravity_frame_rate(&self) -> std::time::Duration {
         App::gravity_frame_rate_for_level(self.current_level())
+    }
+
+    fn rotation_direction_name(direction: MoveDirection) -> &'static str {
+        match direction {
+            MoveDirection::CW => "CW",
+            MoveDirection::CCW => "CCW",
+            _ => "-",
+        }
     }
 }
 
