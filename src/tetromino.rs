@@ -72,7 +72,6 @@ impl TetrominoShape {
         bag.shuffle(&mut rand::thread_rng());
         bag
     }
-
 }
 
 #[derive(Clone, Copy)]

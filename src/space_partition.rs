@@ -99,8 +99,12 @@ pub fn calculate_layout(area: &Area, available_space: Rect) -> HashMap<String, R
         };
 
         let area_rect = match area.partition {
-            Some(Partition::Horizontal) => Rect::new(current_offset, available_space.y, width, height),
-            Some(Partition::Vertical) => Rect::new(available_space.x, current_offset, width, height),
+            Some(Partition::Horizontal) => {
+                Rect::new(current_offset, available_space.y, width, height)
+            }
+            Some(Partition::Vertical) => {
+                Rect::new(available_space.x, current_offset, width, height)
+            }
             None => Rect::new(available_space.x, available_space.y, width, height),
         };
         layout.insert(sub_area.name.clone(), area_rect);
@@ -126,25 +130,10 @@ mod tests {
 
     #[test]
     fn test_horizontal_partition_fixed_sizes() {
-        let area = Area {
-            name: "root".to_string(),
-            partition: Some(Partition::Horizontal),
-            size: None,
-            areas: vec![
-                Area {
-                    name: "left".to_string(),
-                    partition: None,
-                    size: Some(SizeConstraint::Fixed(20)),
-                    areas: Vec::new(),
-                },
-                Area {
-                    name: "right".to_string(),
-                    partition: None,
-                    size: Some(SizeConstraint::Rest),
-                    areas: Vec::new(),
-                },
-            ],
-        };
+        let area = Area::new("root")
+            .with_partition(Partition::Horizontal)
+            .add_sub_area(Area::new("left").with_size_constraint(SizeConstraint::Fixed(20)))
+            .add_sub_area(Area::new("right").with_size_constraint(SizeConstraint::Rest));
 
         let available_space = Rect::new(0, 0, 50, 10);
         let layouts = calculate_layout(&area, available_space);
@@ -166,25 +155,10 @@ mod tests {
 
     #[test]
     fn test_vertical_partition_with_rest() {
-        let area = Area {
-            name: "root".to_string(),
-            partition: Some(Partition::Vertical),
-            size: None,
-            areas: vec![
-                Area {
-                    name: "top".to_string(),
-                    partition: None,
-                    size: Some(SizeConstraint::Rest),
-                    areas: Vec::new(),
-                },
-                Area {
-                    name: "bottom".to_string(),
-                    partition: None,
-                    size: Some(SizeConstraint::Fixed(20)),
-                    areas: Vec::new(),
-                },
-            ],
-        };
+        let area = Area::new("root")
+            .with_partition(Partition::Vertical)
+            .add_sub_area(Area::new("top").with_size_constraint(SizeConstraint::Rest))
+            .add_sub_area(Area::new("bottom").with_size_constraint(SizeConstraint::Fixed(20)));
 
         let available_space = Rect::new(0, 0, 10, 50); // Mocked available space for test
         let layouts = calculate_layout(&area, available_space); // Assuming calculate_layout is implemented
