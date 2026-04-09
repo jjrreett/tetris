@@ -252,6 +252,8 @@ struct App {
     debug_text: String,
     score: u32,
     lines_cleared: u32,
+    combo_streak: i32,
+    back_to_back_active: bool,
     shape_bag: Vec<TetrominoShape>,
     next_queue: VecDeque<TetrominoShape>,
     held_shape: Option<TetrominoShape>,
@@ -266,6 +268,8 @@ impl App {
             debug_text: String::from("Hello Wold\n"),
             score: 0,
             lines_cleared: 0,
+            combo_streak: -1,
+            back_to_back_active: false,
             shape_bag: Vec::new(),
             next_queue: VecDeque::new(),
             held_shape: None,
@@ -360,12 +364,14 @@ impl App {
         if let Some(ap) = self.game_board.active_peice {
             self.game_board.draw_to_board(ap.pos, ap.tetromino);
             let cleared = self.game_board.clear_full_lines();
+            let gained = self.apply_line_clear_outcome(cleared);
             if cleared > 0 {
-                self.lines_cleared += cleared as u32;
-                self.score += App::score_for_line_clear_count(cleared);
                 self.debug_text = format!(
-                    "Cleared {cleared} line(s)\nScore: {}\nLines: {}",
-                    self.score, self.lines_cleared
+                    "Cleared {cleared} line(s) (+{gained})\nScore: {}\nLines: {}\nCombo: {}\nB2B: {}",
+                    self.score,
+                    self.lines_cleared,
+                    self.combo_display(),
+                    if self.back_to_back_active { "on" } else { "off" }
                 );
             }
             self.spawn_piece();
@@ -624,12 +630,18 @@ impl App {
         frame.render_widget(queue_block, left_sections[0]);
         frame.render_widget(self.queue_board_widget(), queue_inner);
         frame.render_widget(
-            widgets::Paragraph::new(format!("Score: {}\nLines: {}", self.score, self.lines_cleared))
-                .block(
-                    widgets::Block::default()
-                        .title("stats")
-                        .borders(widgets::Borders::ALL),
-                ),
+            widgets::Paragraph::new(format!(
+                "Score: {}\nLines: {}\nCombo: {}\nB2B: {}",
+                self.score,
+                self.lines_cleared,
+                self.combo_display(),
+                if self.back_to_back_active { "on" } else { "off" }
+            ))
+            .block(
+                widgets::Block::default()
+                    .title("stats")
+                    .borders(widgets::Borders::ALL),
+            ),
             left_sections[1],
         );
         frame.render_widget(
@@ -665,6 +677,39 @@ impl App {
             4 => 800,
             _ => 0,
         }
+    }
+
+    fn combo_display(&self) -> u32 {
+        self.combo_streak.max(0) as u32
+    }
+
+    fn apply_line_clear_outcome(&mut self, lines: usize) -> u32 {
+        if lines == 0 {
+            self.combo_streak = -1;
+            return 0;
+        }
+
+        self.lines_cleared += lines as u32;
+        self.combo_streak += 1;
+
+        let base = App::score_for_line_clear_count(lines);
+        let combo_bonus = if self.combo_streak > 0 {
+            (self.combo_streak as u32) * 50
+        } else {
+            0
+        };
+
+        let qualifies_b2b = lines == 4;
+        let b2b_bonus = if qualifies_b2b && self.back_to_back_active {
+            200
+        } else {
+            0
+        };
+        self.back_to_back_active = qualifies_b2b;
+
+        let gained = base + combo_bonus + b2b_bonus;
+        self.score += gained;
+        gained
     }
 
     fn score_for_soft_drop_cells(cells: usize) -> u32 {
@@ -817,5 +862,29 @@ mod tests {
         assert_eq!(App::score_for_soft_drop_cells(3), 3);
         assert_eq!(App::score_for_firm_drop_cells(0), 0);
         assert_eq!(App::score_for_firm_drop_cells(3), 6);
+    }
+
+    #[test]
+    fn combo_and_b2b_tracking_progresses_correctly() {
+        let mut app = App::new();
+
+        let first_tetris = app.apply_line_clear_outcome(4);
+        assert_eq!(first_tetris, 800);
+        assert_eq!(app.combo_display(), 0);
+        assert!(app.back_to_back_active);
+
+        let second_tetris = app.apply_line_clear_outcome(4);
+        assert_eq!(second_tetris, 800 + 50 + 200);
+        assert_eq!(app.combo_display(), 1);
+        assert!(app.back_to_back_active);
+
+        let single = app.apply_line_clear_outcome(1);
+        assert_eq!(single, 100 + 100);
+        assert_eq!(app.combo_display(), 2);
+        assert!(!app.back_to_back_active);
+
+        let no_clear = app.apply_line_clear_outcome(0);
+        assert_eq!(no_clear, 0);
+        assert_eq!(app.combo_display(), 0);
     }
 }
