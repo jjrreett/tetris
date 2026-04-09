@@ -34,7 +34,7 @@ const GAME_SIZE: Vec2<usize> = Vec2 { x: 10, y: 22 };
 
 #[derive(Clone, Copy)]
 struct ActivePiece {
-    pos: Vec2<usize>,
+    pos: Vec2<isize>,
     tetromino: Tetromino,
 }
 
@@ -71,19 +71,27 @@ impl GameBoard {
             })
         })
     }
-    fn draw_to_board(&mut self, pos: Vec2<usize>, tetromino: Tetromino) {
-        for (_grid_y, _grid_x) in tetromino.blocks.iter() {
-            let (grid_y, grid_x) = (_grid_y + pos.y, _grid_x + pos.x);
+    fn draw_to_board(&mut self, pos: Vec2<isize>, tetromino: Tetromino) {
+        for (block_y, block_x) in tetromino.blocks.iter() {
+            let Some(grid_y) = block_y.checked_add_signed(pos.y) else {
+                continue;
+            };
+            let Some(grid_x) = block_x.checked_add_signed(pos.x) else {
+                continue;
+            };
+            if grid_y >= GAME_SIZE.y || grid_x >= GAME_SIZE.x {
+                continue;
+            }
             self.grid[grid_y][grid_x] = Some(tetromino.color);
         }
     }
 
-    fn is_valid_position(&self, pos: Vec2<usize>, tetromino: Tetromino) -> bool {
+    fn is_valid_position(&self, pos: Vec2<isize>, tetromino: Tetromino) -> bool {
         tetromino.blocks.iter().all(|(block_y, block_x)| {
-            let Some(grid_y) = block_y.checked_add(pos.y) else {
+            let Some(grid_y) = block_y.checked_add_signed(pos.y) else {
                 return false;
             };
-            let Some(grid_x) = block_x.checked_add(pos.x) else {
+            let Some(grid_x) = block_x.checked_add_signed(pos.x) else {
                 return false;
             };
             if grid_y >= GAME_SIZE.y || grid_x >= GAME_SIZE.x {
@@ -113,7 +121,12 @@ impl<'a> widgets::Widget for GameBoard {
         if let Some(ap) = self.active_peice {
             for (grid_y, grid_x) in ap.tetromino.blocks.iter() {
                 for (tile_y, tile_x) in (0..TILE_SIZE.y).cartesian_product(0..TILE_SIZE.x) {
-                    let (pos_on_grid_y, pos_on_grid_x) = (grid_y + ap.pos.y, grid_x + ap.pos.x);
+                    let Some(pos_on_grid_y) = grid_y.checked_add_signed(ap.pos.y) else {
+                        continue;
+                    };
+                    let Some(pos_on_grid_x) = grid_x.checked_add_signed(ap.pos.x) else {
+                        continue;
+                    };
                     let (char_y, char_x) =
                         (pos_on_grid_y * TILE_SIZE.y, pos_on_grid_x * TILE_SIZE.x);
                     let (buf_y, buf_x) = (
@@ -183,7 +196,7 @@ impl App {
 
     fn spawn_piece(&mut self) {
         let new_ap = ActivePiece {
-            pos: Vec2::new(3, 0),
+            pos: Vec2::new(3isize, 0isize),
             tetromino: Tetromino::new(TetrominoShape::pick_random_shape(), TetrominoRotation::Zero),
         };
 
@@ -211,13 +224,7 @@ impl App {
             return false;
         };
 
-        let next_x = ap.pos.x as isize + dx;
-        let next_y = ap.pos.y as isize + dy;
-        if next_x < 0 || next_y < 0 {
-            return false;
-        }
-
-        let new_pos = Vec2::new(next_x as usize, next_y as usize);
+        let new_pos = Vec2::new(ap.pos.x + dx, ap.pos.y + dy);
         if self.game_board.is_valid_position(new_pos, ap.tetromino) {
             self.game_board.active_peice = Some(ActivePiece {
                 pos: new_pos,
@@ -229,20 +236,33 @@ impl App {
         }
     }
 
+    fn try_offset_position(pos: Vec2<isize>, dx: isize, dy: isize) -> Option<Vec2<isize>> {
+        Some(Vec2::new(pos.x + dx, pos.y + dy))
+    }
+
     fn try_rotate_active_piece(&mut self, direction: MoveDirection) -> bool {
         let Some(ap) = self.game_board.active_peice else {
             return false;
         };
+
         let new_tetromino = ap.tetromino.rotate(direction);
-        if self.game_board.is_valid_position(ap.pos, new_tetromino) {
-            self.game_board.active_peice = Some(ActivePiece {
-                pos: ap.pos,
-                tetromino: new_tetromino,
-            });
-            true
-        } else {
-            false
+        let kicks = ap.tetromino.srs_kicks(direction);
+        for (dx, dy) in kicks {
+            let Some(candidate_pos) = App::try_offset_position(ap.pos, *dx, *dy) else {
+                continue;
+            };
+            if self
+                .game_board
+                .is_valid_position(candidate_pos, new_tetromino)
+            {
+                self.game_board.active_peice = Some(ActivePiece {
+                    pos: candidate_pos,
+                    tetromino: new_tetromino,
+                });
+                return true;
+            }
         }
+        false
     }
 
     // Logic for making the current piece static and making a new one
@@ -459,4 +479,30 @@ fn main() -> Result<()> {
 
     status?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vertical_i_piece_can_reach_left_wall() {
+        let mut app = App::new();
+        app.game_board.active_peice = Some(ActivePiece {
+            pos: Vec2::new(3isize, 0isize),
+            tetromino: Tetromino::new(TetrominoShape::I, TetrominoRotation::Ninety),
+        });
+
+        while app.try_move_active_piece(-1, 0) {}
+
+        let ap = app.game_board.active_peice.expect("piece should exist");
+        let leftmost_x = ap
+            .tetromino
+            .blocks
+            .iter()
+            .filter_map(|(_, x)| x.checked_add_signed(ap.pos.x))
+            .min()
+            .expect("piece has blocks");
+        assert_eq!(leftmost_x, 0);
+    }
 }
