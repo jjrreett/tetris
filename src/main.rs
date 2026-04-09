@@ -103,6 +103,32 @@ impl GameBoard {
             self.grid[grid_y][grid_x].is_none()
         })
     }
+
+    fn clear_full_lines(&mut self) -> usize {
+        let mut write_y = GAME_SIZE.y as isize - 1;
+        let mut cleared = 0usize;
+
+        for read_y in (0..GAME_SIZE.y).rev() {
+            let is_full = self.grid[read_y].iter().all(|cell| cell.is_some());
+            if is_full {
+                cleared += 1;
+                continue;
+            }
+
+            let write_idx = write_y as usize;
+            if write_idx != read_y {
+                self.grid[write_idx] = self.grid[read_y];
+            }
+            write_y -= 1;
+        }
+
+        while write_y >= 0 {
+            self.grid[write_y as usize] = [None; GAME_SIZE.x];
+            write_y -= 1;
+        }
+
+        cleared
+    }
 }
 
 impl<'a> widgets::Widget for GameBoard {
@@ -264,6 +290,10 @@ impl App {
     fn lock_active_piece_and_spawn(&mut self) {
         if let Some(ap) = self.game_board.active_peice {
             self.game_board.draw_to_board(ap.pos, ap.tetromino);
+            let cleared = self.game_board.clear_full_lines();
+            if cleared > 0 {
+                self.debug_text = format!("Cleared {cleared} line(s)");
+            }
             self.spawn_piece();
         }
     }
@@ -657,5 +687,21 @@ mod tests {
             .tetromino
             .shape;
         assert_eq!(first_after_hold, second_after_hold_attempt);
+    }
+
+    #[test]
+    fn clears_full_lines_and_compacts_rows() {
+        let mut board = GameBoard::new();
+        board.grid[GAME_SIZE.y - 1] = [Some(Colors::Blue); GAME_SIZE.x];
+        board.grid[GAME_SIZE.y - 2][0] = Some(Colors::Red);
+
+        let cleared = board.clear_full_lines();
+
+        assert_eq!(cleared, 1);
+        assert!(matches!(
+            board.grid[GAME_SIZE.y - 1][0],
+            Some(Colors::Red)
+        ));
+        assert!(board.grid[GAME_SIZE.y - 1][1].is_none());
     }
 }
