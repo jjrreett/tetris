@@ -34,6 +34,10 @@ const TILE_CHARS: [[char; TILE_SIZE.x]; TILE_SIZE.y] = [['┌', '─', '┐'], [
 const GAME_SIZE: Vec2<usize> = Vec2 { x: 10, y: 22 };
 const PREVIEW_QUEUE_SIZE: usize = 5;
 const SPAWN_POS: Vec2<isize> = Vec2 { x: 3, y: 0 };
+const QUEUE_BOARD_WIDTH: usize = 4;
+const QUEUE_SLOT_HEIGHT: usize = 3;
+const QUEUE_ITEM_COUNT: usize = PREVIEW_QUEUE_SIZE + 1;
+const QUEUE_BOARD_HEIGHT: usize = QUEUE_SLOT_HEIGHT * QUEUE_ITEM_COUNT;
 
 #[derive(Clone, Copy)]
 struct ActivePiece {
@@ -128,6 +132,67 @@ impl GameBoard {
         }
 
         cleared
+    }
+}
+
+#[derive(Clone, Copy)]
+struct QueueBoard {
+    grid: [[Option<Colors>; QUEUE_BOARD_WIDTH]; QUEUE_BOARD_HEIGHT],
+    grid_dims_chars: Vec2<usize>,
+}
+
+impl QueueBoard {
+    fn new() -> Self {
+        Self {
+            grid: [[None; QUEUE_BOARD_WIDTH]; QUEUE_BOARD_HEIGHT],
+            grid_dims_chars: Vec2::new(
+                TILE_SIZE.x * QUEUE_BOARD_WIDTH,
+                TILE_SIZE.y * QUEUE_BOARD_HEIGHT,
+            ),
+        }
+    }
+
+    fn draw_piece_in_slot(&mut self, slot_idx: usize, shape: TetrominoShape) {
+        let tetromino = Tetromino::new(shape, TetrominoRotation::Zero);
+        let piece_width = tetromino
+            .blocks
+            .iter()
+            .map(|(_, x)| *x)
+            .max()
+            .map(|x| x + 1)
+            .unwrap_or(0);
+        let x_offset = QUEUE_BOARD_WIDTH.saturating_sub(piece_width) / 2;
+        let y_offset = slot_idx * QUEUE_SLOT_HEIGHT;
+
+        for (piece_y, piece_x) in tetromino.blocks {
+            let grid_y = y_offset + piece_y;
+            let grid_x = x_offset + piece_x;
+            if grid_y < QUEUE_BOARD_HEIGHT && grid_x < QUEUE_BOARD_WIDTH {
+                self.grid[grid_y][grid_x] = Some(tetromino.color);
+            }
+        }
+    }
+}
+
+impl widgets::Widget for QueueBoard {
+    fn render(self, area: tui::Rect, buf: &mut tui::Buffer) {
+        for char_y in 0..self.grid_dims_chars.y {
+            for char_x in 0..self.grid_dims_chars.x {
+                let grid_y = char_y / TILE_SIZE.y;
+                let grid_x = char_x / TILE_SIZE.x;
+                let tile_y = char_y % TILE_SIZE.y;
+                let tile_x = char_x % TILE_SIZE.x;
+                let buf_y = area.top() + char_y as u16;
+                let buf_x = area.left() + char_x as u16;
+
+                if let Some(monomino) = self.grid[grid_y][grid_x] {
+                    let character = TILE_CHARS[tile_y][tile_x];
+                    buf.get_mut(buf_x, buf_y)
+                        .set_symbol(&character.to_string())
+                        .set_fg(monomino.to_tui_color());
+                }
+            }
+        }
     }
 }
 
@@ -531,22 +596,11 @@ impl App {
         let board_layout = game_layout[1];
         let right = game_layout[2];
 
-        let hold_text = match self.held_shape {
-            Some(shape) => App::shape_name(shape),
-            None => "-",
-        };
-        let next_lines = self
-            .next_queue
-            .iter()
-            .take(PREVIEW_QUEUE_SIZE)
-            .enumerate()
-            .map(|(i, s)| format!("{}. {}", i + 1, App::shape_name(*s)))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let left_panel_text = format!(
-            "Score: {}\nLines: {}\n\nHold: {}\n\nNext:\n{}",
-            self.score, self.lines_cleared, hold_text, next_lines
-        );
+        let queue_area_height = (QUEUE_BOARD_HEIGHT * TILE_SIZE.y + 2) as u16;
+        let left_sections = tui::Layout::default()
+            .direction(tui::Direction::Vertical)
+            .constraints([tui::Constraint::Length(queue_area_height), tui::Constraint::Min(0)])
+            .split(left);
 
         frame.render_widget(
             widgets::Paragraph::new(&*self.debug_text).block(
@@ -556,13 +610,21 @@ impl App {
             ),
             debug_layout,
         );
+
+        let queue_block = widgets::Block::default()
+            .title("queue (hold + next)")
+            .borders(widgets::Borders::ALL);
+        let queue_inner = queue_block.inner(left_sections[0]);
+        frame.render_widget(queue_block, left_sections[0]);
+        frame.render_widget(self.queue_board_widget(), queue_inner);
         frame.render_widget(
-            widgets::Paragraph::new(left_panel_text).block(
-                widgets::Block::default()
-                    .title("queue")
-                    .borders(widgets::Borders::ALL),
-            ),
-            left,
+            widgets::Paragraph::new(format!("Score: {}\nLines: {}", self.score, self.lines_cleared))
+                .block(
+                    widgets::Block::default()
+                        .title("stats")
+                        .borders(widgets::Borders::ALL),
+                ),
+            left_sections[1],
         );
         frame.render_widget(
             widgets::Paragraph::new(
@@ -578,16 +640,15 @@ impl App {
         frame.render_widget(self.game_board, board_layout);
     }
 
-    fn shape_name(shape: TetrominoShape) -> &'static str {
-        match shape {
-            TetrominoShape::T => "T",
-            TetrominoShape::L => "L",
-            TetrominoShape::J => "J",
-            TetrominoShape::S => "S",
-            TetrominoShape::Z => "Z",
-            TetrominoShape::I => "I",
-            TetrominoShape::O => "O",
+    fn queue_board_widget(&self) -> QueueBoard {
+        let mut queue_board = QueueBoard::new();
+        if let Some(shape) = self.held_shape {
+            queue_board.draw_piece_in_slot(0, shape);
         }
+        for (i, shape) in self.next_queue.iter().take(PREVIEW_QUEUE_SIZE).enumerate() {
+            queue_board.draw_piece_in_slot(i + 1, *shape);
+        }
+        queue_board
     }
 
     fn score_for_line_clear_count(lines: usize) -> u32 {
