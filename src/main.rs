@@ -28,6 +28,7 @@ type Terminal = tui::Terminal<tui::CrosstermBackend<std::io::Stdout>>;
 
 const TILE_SIZE: Vec2<usize> = Vec2 { x: 3, y: 2 };
 const TILE_CHARS: [[char; TILE_SIZE.x]; TILE_SIZE.y] = [['┌', '─', '┐'], ['└', '─', '┘']];
+const TILE_SYMBOLS: [[&str; TILE_SIZE.x]; TILE_SIZE.y] = [["┌", "─", "┐"], ["└", "─", "┘"]];
 // const TILE_CHARS: [[char; TILE_SIZE.x]; TILE_SIZE.y] = [['▛', '▀', '▜'], ['▙', '▅', '▟']];
 // const TILE_CHARS: [[char; TILE_SIZE.x]; TILE_SIZE.y] = [['▉', '▉', '▉'], ['▉', '▉', '▉']];
 
@@ -220,9 +221,8 @@ impl widgets::Widget for QueueBoard {
                 let buf_x = area.left() + char_x as u16;
 
                 if let Some(monomino) = self.grid[grid_y][grid_x] {
-                    let character = TILE_CHARS[tile_y][tile_x];
                     buf.get_mut(buf_x, buf_y)
-                        .set_symbol(&character.to_string())
+                        .set_symbol(TILE_SYMBOLS[tile_y][tile_x])
                         .set_fg(monomino.to_tui_color());
                 }
             }
@@ -237,14 +237,13 @@ impl<'a> widgets::Widget for GameBoard {
         {
             match self.grid[grid_y][grid_x] {
                 Some(monomino) => {
-                    let character = TILE_CHARS[tile_y][tile_x];
                     let color = if self.flash_rows[grid_y] {
                         tui::Color::White
                     } else {
                         monomino.to_tui_color()
                     };
                     buf.get_mut(buf_x, buf_y)
-                        .set_symbol(&character.to_string())
+                        .set_symbol(TILE_SYMBOLS[tile_y][tile_x])
                         .set_fg(color);
                 }
                 None => {}
@@ -267,9 +266,8 @@ impl<'a> widgets::Widget for GameBoard {
                             area.top() + (char_y + tile_y) as u16,
                             area.left() + (char_x + tile_x) as u16,
                         );
-                        let character = TILE_CHARS[tile_y][tile_x];
                         buf.get_mut(buf_x, buf_y)
-                            .set_symbol(&character.to_string())
+                            .set_symbol(TILE_SYMBOLS[tile_y][tile_x])
                             .set_fg(tui::Color::DarkGray);
                     }
                 }
@@ -291,10 +289,8 @@ impl<'a> widgets::Widget for GameBoard {
                         area.left() + (char_x + tile_x) as u16,
                     );
 
-                    let character = TILE_CHARS[tile_y][tile_x];
-
                     buf.get_mut(buf_x, buf_y)
-                        .set_symbol(&character.to_string())
+                        .set_symbol(TILE_SYMBOLS[tile_y][tile_x])
                         .set_fg(ap.tetromino.color.to_tui_color());
                 }
             }
@@ -519,6 +515,27 @@ impl App {
         }
     }
 
+    fn firm_drop_distance(&self) -> usize {
+        let Some(ap) = self.game_board.active_peice else {
+            return 0;
+        };
+        let ghost_pos = self.game_board.ghost_position(ap);
+        (ghost_pos.y - ap.pos.y).max(0) as usize
+    }
+
+    fn apply_firm_drop(&mut self) -> usize {
+        let Some(ap) = self.game_board.active_peice else {
+            return 0;
+        };
+        let ghost_pos = self.game_board.ghost_position(ap);
+        let dropped_cells = (ghost_pos.y - ap.pos.y).max(0) as usize;
+        self.game_board.active_peice = Some(ActivePiece {
+            pos: ghost_pos,
+            tetromino: ap.tetromino,
+        });
+        dropped_cells
+    }
+
     fn try_offset_position(pos: Vec2<isize>, dx: isize, dy: isize) -> Option<Vec2<isize>> {
         Some(Vec2::new(pos.x + dx, pos.y + dy))
     }
@@ -701,10 +718,7 @@ impl App {
                                     }
                                 }
                                 MoveDirection::FirmDrop => {
-                                    let mut dropped_cells = 0usize;
-                                    while self.try_move_active_piece(0, 1) {
-                                        dropped_cells += 1;
-                                    }
+                                    let dropped_cells = self.apply_firm_drop();
                                     self.score += App::score_for_firm_drop_cells(dropped_cells);
                                     if self.game_board.active_peice.is_some() {
                                         self.lock_active_piece_and_spawn();
@@ -1258,5 +1272,17 @@ mod tests {
 
         let rows = board.full_rows();
         assert_eq!(rows, vec![0, 5]);
+    }
+
+    #[test]
+    fn firm_drop_distance_matches_ghost_distance() {
+        let mut app = App::new();
+        app.game_board.active_peice = Some(ActivePiece {
+            pos: Vec2::new(3, 0),
+            tetromino: Tetromino::new(TetrominoShape::O, TetrominoRotation::Zero),
+        });
+
+        let distance = app.firm_drop_distance();
+        assert_eq!(distance, GAME_SIZE.y - 2);
     }
 }
