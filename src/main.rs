@@ -465,7 +465,6 @@ impl App {
     fn game_loop(&mut self, mut terminal: Terminal) -> Result<()> {
         let input_rate = std::time::Duration::from_millis(100);
         let loop_rate = std::time::Duration::from_millis(10); // consistent loop rate
-        let gravity_frame_rate = std::time::Duration::from_millis(1000);
 
         let mut last_input_check = std::time::Instant::now();
         let mut last_gravity_frame_update = std::time::Instant::now();
@@ -529,7 +528,7 @@ impl App {
             // If a move action occured, recompute ghost block
 
             // Gravity handling
-            if last_gravity_frame_update.elapsed() >= gravity_frame_rate {
+            if last_gravity_frame_update.elapsed() >= self.gravity_frame_rate() {
                 if self.game_board.active_peice.is_some() {
                     if !self.try_move_active_piece(0, 1) {
                         self.lock_active_piece_and_spawn();
@@ -631,9 +630,10 @@ impl App {
         frame.render_widget(self.queue_board_widget(), queue_inner);
         frame.render_widget(
             widgets::Paragraph::new(format!(
-                "Score: {}\nLines: {}\nCombo: {}\nB2B: {}",
+                "Score: {}\nLines: {}\nLevel: {}\nCombo: {}\nB2B: {}",
                 self.score,
                 self.lines_cleared,
+                self.current_level(),
                 self.combo_display(),
                 if self.back_to_back_active { "on" } else { "off" }
             ))
@@ -718,6 +718,24 @@ impl App {
 
     fn score_for_firm_drop_cells(cells: usize) -> u32 {
         (cells as u32) * 2
+    }
+
+    fn current_level(&self) -> u32 {
+        App::level_for_lines(self.lines_cleared)
+    }
+
+    fn level_for_lines(lines: u32) -> u32 {
+        (lines / 10) + 1
+    }
+
+    fn gravity_frame_rate_for_level(level: u32) -> std::time::Duration {
+        let level_index = level.saturating_sub(1);
+        let ms = 1000u64.saturating_sub((level_index as u64) * 75).max(100);
+        std::time::Duration::from_millis(ms)
+    }
+
+    fn gravity_frame_rate(&self) -> std::time::Duration {
+        App::gravity_frame_rate_for_level(self.current_level())
     }
 }
 
@@ -886,5 +904,29 @@ mod tests {
         let no_clear = app.apply_line_clear_outcome(0);
         assert_eq!(no_clear, 0);
         assert_eq!(app.combo_display(), 0);
+    }
+
+    #[test]
+    fn level_progression_matches_lines_cleared() {
+        assert_eq!(App::level_for_lines(0), 1);
+        assert_eq!(App::level_for_lines(9), 1);
+        assert_eq!(App::level_for_lines(10), 2);
+        assert_eq!(App::level_for_lines(25), 3);
+    }
+
+    #[test]
+    fn gravity_speed_scales_with_level_and_has_floor() {
+        assert_eq!(
+            App::gravity_frame_rate_for_level(1),
+            std::time::Duration::from_millis(1000)
+        );
+        assert_eq!(
+            App::gravity_frame_rate_for_level(2),
+            std::time::Duration::from_millis(925)
+        );
+        assert_eq!(
+            App::gravity_frame_rate_for_level(100),
+            std::time::Duration::from_millis(100)
+        );
     }
 }
