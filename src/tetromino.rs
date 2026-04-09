@@ -119,7 +119,7 @@ impl Tetromino {
                 rotation: R::Zero,
             },
             (S::L, R::Ninety) => Tetromino {
-                blocks: [(0, 1), (1, 1), (2, 1), (2, 0)],
+                blocks: [(0, 1), (1, 1), (2, 1), (2, 2)],
                 color: C::Orange,
                 shape: S::L,
                 rotation: R::Ninety,
@@ -131,7 +131,7 @@ impl Tetromino {
                 rotation: R::OneEighty,
             },
             (S::L, R::TwoSeventy) => Tetromino {
-                blocks: [(0, 0), (1, 0), (2, 0), (0, 1)],
+                blocks: [(0, 0), (0, 1), (1, 1), (2, 1)],
                 color: C::Orange,
                 shape: S::L,
                 rotation: R::TwoSeventy,
@@ -145,7 +145,7 @@ impl Tetromino {
                 rotation: R::Zero,
             },
             (S::J, R::Ninety) => Tetromino {
-                blocks: [(0, 1), (1, 1), (2, 1), (2, 2)],
+                blocks: [(0, 1), (0, 2), (1, 1), (2, 1)],
                 color: C::Pink,
                 shape: S::J,
                 rotation: R::Ninety,
@@ -157,7 +157,7 @@ impl Tetromino {
                 rotation: R::OneEighty,
             },
             (S::J, R::TwoSeventy) => Tetromino {
-                blocks: [(0, 2), (0, 1), (1, 1), (2, 1)],
+                blocks: [(0, 1), (1, 1), (2, 0), (2, 1)],
                 color: C::Pink,
                 shape: S::J,
                 rotation: R::TwoSeventy,
@@ -197,19 +197,19 @@ impl Tetromino {
                 rotation: R::Zero,
             },
             (S::Z, R::Ninety) => Tetromino {
-                blocks: [(0, 1), (1, 1), (1, 2), (2, 1)],
+                blocks: [(0, 2), (1, 1), (1, 2), (2, 1)],
                 color: C::Red,
                 shape: S::Z,
                 rotation: R::Ninety,
             },
             (S::Z, R::OneEighty) => Tetromino {
-                blocks: [(1, 0), (1, 1), (1, 1), (1, 2)],
+                blocks: [(1, 0), (1, 1), (2, 1), (2, 2)],
                 color: C::Red,
                 shape: S::Z,
                 rotation: R::OneEighty,
             },
             (S::Z, R::TwoSeventy) => Tetromino {
-                blocks: [(0, 0), (1, 0), (1, 1), (2, 1)],
+                blocks: [(0, 1), (1, 0), (1, 1), (2, 0)],
                 color: C::Red,
                 shape: S::Z,
                 rotation: R::TwoSeventy,
@@ -278,6 +278,102 @@ impl Tetromino {
                 Tetromino::new(self.shape, TetrominoRotation::OneEighty)
             }
             (_, _) => self,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sorted_blocks(blocks: &[(usize, usize); 4]) -> Vec<(usize, usize)> {
+        let mut v = blocks.to_vec();
+        v.sort_unstable();
+        v
+    }
+
+    fn rotate_cw_3x3((y, x): (usize, usize)) -> (usize, usize) {
+        (x, 2 - y)
+    }
+
+    fn rotate_cw_4x4((y, x): (usize, usize)) -> (usize, usize) {
+        (x, 3 - y)
+    }
+
+    fn expected_cw(shape: TetrominoShape, blocks: &[(usize, usize); 4]) -> Vec<(usize, usize)> {
+        let mut out: Vec<(usize, usize)> = blocks
+            .iter()
+            .copied()
+            .map(|b| match shape {
+                TetrominoShape::I => rotate_cw_4x4(b),
+                TetrominoShape::O => b,
+                _ => rotate_cw_3x3(b),
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    #[test]
+    fn each_rotation_has_four_unique_blocks() {
+        let shapes = [
+            TetrominoShape::T,
+            TetrominoShape::L,
+            TetrominoShape::J,
+            TetrominoShape::S,
+            TetrominoShape::Z,
+            TetrominoShape::I,
+            TetrominoShape::O,
+        ];
+        let rotations = [
+            TetrominoRotation::Zero,
+            TetrominoRotation::Ninety,
+            TetrominoRotation::OneEighty,
+            TetrominoRotation::TwoSeventy,
+        ];
+
+        for shape in shapes {
+            for rotation in rotations {
+                let t = Tetromino::new(shape, rotation);
+                let mut unique = sorted_blocks(&t.blocks);
+                unique.dedup();
+                assert_eq!(
+                    unique.len(),
+                    4,
+                    "shape+rotation has duplicate blocks: {:?} {:?}",
+                    shape as u8,
+                    rotation as u8
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rotation_tables_match_geometric_cw_rotation() {
+        let shapes = [
+            TetrominoShape::T,
+            TetrominoShape::L,
+            TetrominoShape::J,
+            TetrominoShape::S,
+            TetrominoShape::Z,
+            TetrominoShape::I,
+            TetrominoShape::O,
+        ];
+        let rotations = [
+            TetrominoRotation::Zero,
+            TetrominoRotation::Ninety,
+            TetrominoRotation::OneEighty,
+            TetrominoRotation::TwoSeventy,
+        ];
+
+        for shape in shapes {
+            for rotation in rotations {
+                let current = Tetromino::new(shape, rotation);
+                let next = current.rotate(MoveDirection::CW);
+                let expected = expected_cw(shape, &current.blocks);
+                let actual = sorted_blocks(&next.blocks);
+                assert_eq!(actual, expected);
+            }
         }
     }
 }
