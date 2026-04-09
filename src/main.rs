@@ -185,6 +185,8 @@ struct App {
     game_board: GameBoard,
     should_quit: bool,
     debug_text: String,
+    score: u32,
+    lines_cleared: u32,
     shape_bag: Vec<TetrominoShape>,
     next_queue: VecDeque<TetrominoShape>,
     held_shape: Option<TetrominoShape>,
@@ -197,6 +199,8 @@ impl App {
             game_board: GameBoard::new(),
             should_quit: false,
             debug_text: String::from("Hello Wold\n"),
+            score: 0,
+            lines_cleared: 0,
             shape_bag: Vec::new(),
             next_queue: VecDeque::new(),
             held_shape: None,
@@ -292,7 +296,12 @@ impl App {
             self.game_board.draw_to_board(ap.pos, ap.tetromino);
             let cleared = self.game_board.clear_full_lines();
             if cleared > 0 {
-                self.debug_text = format!("Cleared {cleared} line(s)");
+                self.lines_cleared += cleared as u32;
+                self.score += App::score_for_line_clear_count(cleared);
+                self.debug_text = format!(
+                    "Cleared {cleared} line(s)\nScore: {}\nLines: {}",
+                    self.score, self.lines_cleared
+                );
             }
             self.spawn_piece();
         }
@@ -534,7 +543,10 @@ impl App {
             .map(|(i, s)| format!("{}. {}", i + 1, App::shape_name(*s)))
             .collect::<Vec<_>>()
             .join("\n");
-        let left_panel_text = format!("Hold: {hold_text}\n\nNext:\n{next_lines}");
+        let left_panel_text = format!(
+            "Score: {}\nLines: {}\n\nHold: {}\n\nNext:\n{}",
+            self.score, self.lines_cleared, hold_text, next_lines
+        );
 
         frame.render_widget(
             widgets::Paragraph::new(&*self.debug_text).block(
@@ -575,6 +587,16 @@ impl App {
             TetrominoShape::Z => "Z",
             TetrominoShape::I => "I",
             TetrominoShape::O => "O",
+        }
+    }
+
+    fn score_for_line_clear_count(lines: usize) -> u32 {
+        match lines {
+            1 => 100,
+            2 => 300,
+            3 => 500,
+            4 => 800,
+            _ => 0,
         }
     }
 }
@@ -703,5 +725,14 @@ mod tests {
             Some(Colors::Red)
         ));
         assert!(board.grid[GAME_SIZE.y - 1][1].is_none());
+    }
+
+    #[test]
+    fn line_clear_scoring_table_matches_expected_values() {
+        assert_eq!(App::score_for_line_clear_count(0), 0);
+        assert_eq!(App::score_for_line_clear_count(1), 100);
+        assert_eq!(App::score_for_line_clear_count(2), 300);
+        assert_eq!(App::score_for_line_clear_count(3), 500);
+        assert_eq!(App::score_for_line_clear_count(4), 800);
     }
 }
