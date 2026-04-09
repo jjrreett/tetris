@@ -98,7 +98,11 @@ pub fn calculate_layout(area: &Area, available_space: Rect) -> HashMap<String, R
             None => (available_space.width, available_space.height),
         };
 
-        let area_rect = Rect::new(current_offset, available_space.y, width, height);
+        let area_rect = match area.partition {
+            Some(Partition::Horizontal) => Rect::new(current_offset, available_space.y, width, height),
+            Some(Partition::Vertical) => Rect::new(available_space.x, current_offset, width, height),
+            None => Rect::new(available_space.x, available_space.y, width, height),
+        };
         layout.insert(sub_area.name.clone(), area_rect);
 
         current_offset += match area.partition {
