@@ -1,6 +1,7 @@
 use crossterm::terminal;
 
 use std::io::Result;
+use std::collections::VecDeque;
 
 use ratatui::prelude as tui;
 use ratatui::widgets;
@@ -31,6 +32,8 @@ const TILE_CHARS: [[char; TILE_SIZE.x]; TILE_SIZE.y] = [['┌', '─', '┐'], [
 // const TILE_CHARS: [[char; TILE_SIZE.x]; TILE_SIZE.y] = [['▉', '▉', '▉'], ['▉', '▉', '▉']];
 
 const GAME_SIZE: Vec2<usize> = Vec2 { x: 10, y: 22 };
+const PREVIEW_QUEUE_SIZE: usize = 5;
+const SPAWN_POS: Vec2<isize> = Vec2 { x: 3, y: 0 };
 
 #[derive(Clone, Copy)]
 struct ActivePiece {
@@ -149,6 +152,7 @@ enum Action {
     Quit,
     DebugDrawCurrentPiece,
     MovePiece(MoveDirection),
+    HoldPiece,
 }
 
 struct App {
@@ -156,6 +160,9 @@ struct App {
     should_quit: bool,
     debug_text: String,
     shape_bag: Vec<TetrominoShape>,
+    next_queue: VecDeque<TetrominoShape>,
+    held_shape: Option<TetrominoShape>,
+    hold_used_this_turn: bool,
 }
 
 impl App {
@@ -165,6 +172,9 @@ impl App {
             should_quit: false,
             debug_text: String::from("Hello Wold\n"),
             shape_bag: Vec::new(),
+            next_queue: VecDeque::new(),
+            held_shape: None,
+            hold_used_this_turn: false,
         }
     }
 
@@ -188,6 +198,7 @@ impl App {
                         c_event::KeyCode::Char(' ') => {
                             Some(Action::MovePiece(MoveDirection::FirmDrop))
                         }
+                        c_event::KeyCode::Char('c') => Some(Action::HoldPiece),
                         _ => None,
                     });
                 }
@@ -196,19 +207,37 @@ impl App {
         Ok(None) // Return Ok(None) if no event is detected or if the event is not a key press
     }
 
-    fn next_shape(&mut self) -> TetrominoShape {
+    fn refill_bag_if_needed(&mut self) {
         if self.shape_bag.is_empty() {
             self.shape_bag = TetrominoShape::shuffled_bag().to_vec();
         }
-        self.shape_bag
-            .pop()
-            .expect("shape bag should never be empty after refill")
     }
 
-    fn spawn_piece(&mut self) {
+    fn refill_preview_queue(&mut self) {
+        while self.next_queue.len() <= PREVIEW_QUEUE_SIZE {
+            self.refill_bag_if_needed();
+            let shape = self
+                .shape_bag
+                .pop()
+                .expect("shape bag should never be empty after refill");
+            self.next_queue.push_back(shape);
+        }
+    }
+
+    fn next_shape(&mut self) -> TetrominoShape {
+        self.refill_preview_queue();
+        let shape = self
+            .next_queue
+            .pop_front()
+            .expect("preview queue should contain at least one shape");
+        self.refill_preview_queue();
+        shape
+    }
+
+    fn spawn_piece_from_shape(&mut self, shape: TetrominoShape) -> bool {
         let new_ap = ActivePiece {
-            pos: Vec2::new(3isize, 0isize),
-            tetromino: Tetromino::new(self.next_shape(), TetrominoRotation::Zero),
+            pos: SPAWN_POS,
+            tetromino: Tetromino::new(shape, TetrominoRotation::Zero),
         };
 
         if self
@@ -216,10 +245,19 @@ impl App {
             .is_valid_position(new_ap.pos, new_ap.tetromino)
         {
             self.game_board.active_peice = Some(new_ap);
+            true
         } else {
             self.game_board.active_peice = None;
             self.debug_text = String::from("Game over: spawn blocked\nPress q to quit");
             self.should_quit = true;
+            false
+        }
+    }
+
+    fn spawn_piece(&mut self) {
+        let shape = self.next_shape();
+        if self.spawn_piece_from_shape(shape) {
+            self.hold_used_this_turn = false;
         }
     }
 
@@ -228,6 +266,29 @@ impl App {
             self.game_board.draw_to_board(ap.pos, ap.tetromino);
             self.spawn_piece();
         }
+    }
+
+    fn hold_active_piece(&mut self) -> bool {
+        if self.hold_used_this_turn {
+            return false;
+        }
+        let Some(ap) = self.game_board.active_peice else {
+            return false;
+        };
+
+        let current_shape = ap.tetromino.shape;
+        let replacement_shape = if let Some(held) = self.held_shape {
+            held
+        } else {
+            self.next_shape()
+        };
+
+        if !self.spawn_piece_from_shape(replacement_shape) {
+            return false;
+        }
+        self.held_shape = Some(current_shape);
+        self.hold_used_this_turn = true;
+        true
     }
 
     fn try_move_active_piece(&mut self, dx: isize, dy: isize) -> bool {
@@ -309,6 +370,10 @@ impl App {
                         Action::Quit => self.should_quit = true,
                         Action::DebugDrawCurrentPiece => {
                             self.lock_active_piece_and_spawn();
+                            needs_redraw = true;
+                        }
+                        Action::HoldPiece => {
+                            self.hold_active_piece();
                             needs_redraw = true;
                         }
                         Action::MovePiece(direction) => {
@@ -427,6 +492,20 @@ impl App {
         let board_layout = game_layout[1];
         let right = game_layout[2];
 
+        let hold_text = match self.held_shape {
+            Some(shape) => App::shape_name(shape),
+            None => "-",
+        };
+        let next_lines = self
+            .next_queue
+            .iter()
+            .take(PREVIEW_QUEUE_SIZE)
+            .enumerate()
+            .map(|(i, s)| format!("{}. {}", i + 1, App::shape_name(*s)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let left_panel_text = format!("Hold: {hold_text}\n\nNext:\n{next_lines}");
+
         frame.render_widget(
             widgets::Paragraph::new(&*self.debug_text).block(
                 widgets::Block::default()
@@ -436,16 +515,16 @@ impl App {
             debug_layout,
         );
         frame.render_widget(
-            widgets::Paragraph::new("this is the left block").block(
+            widgets::Paragraph::new(left_panel_text).block(
                 widgets::Block::default()
-                    .title("left")
+                    .title("queue")
                     .borders(widgets::Borders::ALL),
             ),
             left,
         );
         frame.render_widget(
             widgets::Paragraph::new(
-                "q: quit\nd: lock+spawn\nh/j/l: left/down/right\nH/L: rotate ccw/cw\nSpace: firm drop",
+                "q: quit\nd: lock+spawn\nh/j/l: left/down/right\nH/L: rotate ccw/cw\nSpace: firm drop\nc: hold piece",
             )
             .block(
                 widgets::Block::default()
@@ -455,6 +534,18 @@ impl App {
             right,
         );
         frame.render_widget(self.game_board, board_layout);
+    }
+
+    fn shape_name(shape: TetrominoShape) -> &'static str {
+        match shape {
+            TetrominoShape::T => "T",
+            TetrominoShape::L => "L",
+            TetrominoShape::J => "J",
+            TetrominoShape::S => "S",
+            TetrominoShape::Z => "Z",
+            TetrominoShape::I => "I",
+            TetrominoShape::O => "O",
+        }
     }
 }
 
@@ -515,5 +606,56 @@ mod tests {
             .min()
             .expect("piece has blocks");
         assert_eq!(leftmost_x, 0);
+    }
+
+    #[test]
+    fn first_seven_shapes_from_fresh_queue_are_unique() {
+        let mut app = App::new();
+        let mut seen = [false; 7];
+
+        for _ in 0..7 {
+            let shape = app.next_shape();
+            let idx = match shape {
+                TetrominoShape::T => 0,
+                TetrominoShape::L => 1,
+                TetrominoShape::J => 2,
+                TetrominoShape::S => 3,
+                TetrominoShape::Z => 4,
+                TetrominoShape::I => 5,
+                TetrominoShape::O => 6,
+            };
+            assert!(!seen[idx], "duplicate shape in first bag");
+            seen[idx] = true;
+        }
+    }
+
+    #[test]
+    fn hold_is_restricted_to_once_per_active_piece() {
+        let mut app = App::new();
+        app.spawn_piece();
+        let initial_shape = app
+            .game_board
+            .active_peice
+            .expect("spawned piece should exist")
+            .tetromino
+            .shape;
+
+        assert!(app.hold_active_piece());
+        let first_after_hold = app
+            .game_board
+            .active_peice
+            .expect("piece should exist after hold")
+            .tetromino
+            .shape;
+        assert_ne!(initial_shape, first_after_hold);
+
+        assert!(!app.hold_active_piece());
+        let second_after_hold_attempt = app
+            .game_board
+            .active_peice
+            .expect("piece should still exist")
+            .tetromino
+            .shape;
+        assert_eq!(first_after_hold, second_after_hold_attempt);
     }
 }
