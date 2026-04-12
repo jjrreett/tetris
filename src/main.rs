@@ -185,6 +185,7 @@ struct App {
     should_quit: bool,
     show_kick_debug: bool,
     last_kick_debug: String,
+    action_queue: std::collections::VecDeque<Action>,
 }
 
 impl App {
@@ -194,113 +195,150 @@ impl App {
             should_quit: false,
             show_kick_debug: false,
             last_kick_debug: String::from("No kick attempts yet"),
+            action_queue: std::collections::VecDeque::new(),
         }
     }
 
-    fn get_user_input(&self) -> Result<Option<Action>> {
+    fn map_key_to_action(key: crossterm::event::KeyCode) -> Option<Action> {
+        use crossterm::event::KeyCode;
+
+        match key {
+            KeyCode::Char('q') => Some(Action::Quit),
+            KeyCode::Enter => Some(Action::StartOrRestart),
+            KeyCode::Char('r') => Some(Action::StartOrRestart),
+            KeyCode::Char('d') => Some(Action::DebugDrawCurrentPiece),
+            KeyCode::Char('h') => Some(Action::MovePiece(MoveDirection::Left)),
+            KeyCode::Char('j') => Some(Action::MovePiece(MoveDirection::Down)),
+            KeyCode::Char('l') => Some(Action::MovePiece(MoveDirection::Right)),
+            KeyCode::Char('H') => Some(Action::MovePiece(MoveDirection::CCW)),
+            KeyCode::Char('L') => Some(Action::MovePiece(MoveDirection::CW)),
+            KeyCode::Char(' ') => Some(Action::MovePiece(MoveDirection::FirmDrop)),
+            KeyCode::Char('c') => Some(Action::HoldPiece),
+            KeyCode::Char('k') => Some(Action::ToggleKickDebug),
+            _ => None,
+        }
+    }
+
+    fn collect_input_events(&mut self) -> Result<usize> {
         use crossterm::event as c_event;
 
-        let timeout = std::time::Duration::from_millis(100);
-        if c_event::poll(timeout)? {
+        let mut queued = 0;
+        while c_event::poll(std::time::Duration::ZERO)? {
             if let c_event::Event::Key(key) = c_event::read()? {
                 if key.kind == c_event::KeyEventKind::Press {
-                    return Ok(match key.code {
-                        c_event::KeyCode::Char('q') => Some(Action::Quit),
-                        c_event::KeyCode::Enter => Some(Action::StartOrRestart),
-                        c_event::KeyCode::Char('r') => Some(Action::StartOrRestart),
-                        c_event::KeyCode::Char('d') => Some(Action::DebugDrawCurrentPiece),
-                        c_event::KeyCode::Char('h') => Some(Action::MovePiece(MoveDirection::Left)),
-                        c_event::KeyCode::Char('j') => Some(Action::MovePiece(MoveDirection::Down)),
-                        c_event::KeyCode::Char('l') => {
-                            Some(Action::MovePiece(MoveDirection::Right))
-                        }
-                        c_event::KeyCode::Char('H') => Some(Action::MovePiece(MoveDirection::CCW)),
-                        c_event::KeyCode::Char('L') => Some(Action::MovePiece(MoveDirection::CW)),
-                        c_event::KeyCode::Char(' ') => {
-                            Some(Action::MovePiece(MoveDirection::FirmDrop))
-                        }
-                        c_event::KeyCode::Char('c') => Some(Action::HoldPiece),
-                        c_event::KeyCode::Char('k') => Some(Action::ToggleKickDebug),
-                        _ => None,
-                    });
+                    if let Some(action) = Self::map_key_to_action(key.code) {
+                        self.action_queue.push_back(action);
+                        queued += 1;
+                    }
                 }
             }
         }
-        Ok(None) // Return Ok(None) if no event is detected or if the event is not a key press
+        Ok(queued)
+    }
+
+    fn process_action_queue(&mut self, last_gravity_frame_update: &mut std::time::Instant) -> bool {
+        let mut needs_redraw = false;
+
+        while let Some(action) = self.action_queue.pop_front() {
+            let applied = match action {
+                Action::Quit => {
+                    self.should_quit = true;
+                    true
+                }
+                Action::StartOrRestart => {
+                    self.session.reset_run();
+                    true
+                }
+                Action::DebugDrawCurrentPiece => {
+                    if self.session.phase() != SessionPhase::Playing {
+                        false
+                    } else {
+                        self.session.lock_active_piece_and_spawn();
+                        true
+                    }
+                }
+                Action::HoldPiece => {
+                    if self.session.phase() != SessionPhase::Playing {
+                        false
+                    } else {
+                        self.session.hold_active_piece()
+                    }
+                }
+                Action::ToggleKickDebug => {
+                    self.show_kick_debug = !self.show_kick_debug;
+                    true
+                }
+                Action::MovePiece(direction) => {
+                    if self.session.phase() != SessionPhase::Playing {
+                        false
+                    } else {
+                        match direction {
+                            MoveDirection::Left => self.session.try_move_active_piece(-1, 0),
+                            MoveDirection::Right => self.session.try_move_active_piece(1, 0),
+                            MoveDirection::Down => {
+                                let moved = self.session.soft_drop();
+                                if moved {
+                                    *last_gravity_frame_update = std::time::Instant::now();
+                                }
+                                moved
+                            }
+                            MoveDirection::CCW => {
+                                let attempt =
+                                    self.session.try_rotate_active_piece(MoveDirection::CCW);
+                                if let Some(attempt) = attempt {
+                                    let success = attempt.success;
+                                    self.last_kick_debug = attempt.debug_text;
+                                    success
+                                } else {
+                                    false
+                                }
+                            }
+                            MoveDirection::CW => {
+                                let attempt =
+                                    self.session.try_rotate_active_piece(MoveDirection::CW);
+                                if let Some(attempt) = attempt {
+                                    let success = attempt.success;
+                                    self.last_kick_debug = attempt.debug_text;
+                                    success
+                                } else {
+                                    false
+                                }
+                            }
+                            MoveDirection::FirmDrop => {
+                                let had_active_piece = self.session.active_piece().is_some();
+                                let dropped_cells = self.session.firm_drop_and_lock();
+                                had_active_piece
+                                    && (dropped_cells > 0
+                                        || self.session.active_piece().is_some()
+                                        || self.session.phase() != SessionPhase::Playing)
+                            }
+                        }
+                    }
+                }
+            };
+
+            if applied {
+                needs_redraw = true;
+                break;
+            }
+        }
+
+        needs_redraw
     }
 
     fn game_loop(&mut self, mut terminal: Terminal) -> Result<()> {
-        let input_rate = std::time::Duration::from_millis(100);
         let loop_rate = std::time::Duration::from_millis(10); // consistent loop rate
 
-        let mut last_input_check = std::time::Instant::now();
         let mut last_gravity_frame_update = std::time::Instant::now();
         let mut needs_redraw = true; // flag to track if we need to redraw
 
         loop {
             let loop_start = std::time::Instant::now();
             // Input handling
-            if last_input_check.elapsed() >= input_rate {
-                if let Some(action) = self.get_user_input()? {
-                    match action {
-                        Action::Quit => self.should_quit = true,
-                        Action::StartOrRestart => {
-                            self.session.reset_run();
-                            needs_redraw = true;
-                        }
-                        Action::DebugDrawCurrentPiece => {
-                            if self.session.phase() == SessionPhase::Playing {
-                                self.session.lock_active_piece_and_spawn();
-                                needs_redraw = true;
-                            }
-                        }
-                        Action::HoldPiece => {
-                            if self.session.phase() == SessionPhase::Playing {
-                                self.session.hold_active_piece();
-                                needs_redraw = true;
-                            }
-                        }
-                        Action::ToggleKickDebug => {
-                            self.show_kick_debug = !self.show_kick_debug;
-                            needs_redraw = true;
-                        }
-                        Action::MovePiece(direction) => {
-                            if self.session.phase() != SessionPhase::Playing {
-                                continue;
-                            }
-                            match direction {
-                                MoveDirection::Left => {
-                                    self.session.try_move_active_piece(-1, 0);
-                                }
-                                MoveDirection::Right => {
-                                    self.session.try_move_active_piece(1, 0);
-                                }
-                                MoveDirection::Down => {
-                                    last_gravity_frame_update = std::time::Instant::now();
-                                    self.session.soft_drop();
-                                }
-                                MoveDirection::CCW => {
-                                    if let Some(attempt) =
-                                        self.session.try_rotate_active_piece(MoveDirection::CCW)
-                                    {
-                                        self.last_kick_debug = attempt.debug_text;
-                                    }
-                                }
-                                MoveDirection::CW => {
-                                    if let Some(attempt) =
-                                        self.session.try_rotate_active_piece(MoveDirection::CW)
-                                    {
-                                        self.last_kick_debug = attempt.debug_text;
-                                    }
-                                }
-                                MoveDirection::FirmDrop => {
-                                    self.session.firm_drop_and_lock();
-                                }
-                            }
-                            needs_redraw = true;
-                        }
-                    };
-                    last_input_check = std::time::Instant::now();
+            let queued_actions = self.collect_input_events()?;
+            if queued_actions > 0 {
+                if self.process_action_queue(&mut last_gravity_frame_update) {
+                    needs_redraw = true;
                 }
             }
 
@@ -310,9 +348,10 @@ impl App {
             }
 
             // Gravity handling
-            if self.session.phase() == SessionPhase::Playing
-                && last_gravity_frame_update.elapsed() >= self.session.gravity_frame_rate()
-            {
+            let should_step_gravity = self.session.phase() == SessionPhase::Playing
+                && last_gravity_frame_update.elapsed() >= self.session.gravity_frame_rate();
+
+            if should_step_gravity {
                 self.session.step_gravity();
                 last_gravity_frame_update = std::time::Instant::now();
                 needs_redraw = true;
@@ -584,6 +623,7 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine::ActivePiece;
     use session::GameSession;
 
     #[test]

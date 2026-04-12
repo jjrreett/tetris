@@ -13,6 +13,7 @@ pub enum SessionPhase {
 }
 
 pub struct RotationAttempt {
+    pub success: bool,
     pub debug_text: String,
 }
 
@@ -210,6 +211,7 @@ impl GameSession {
                 self.grounded_since = None;
                 self.refresh_grounded_since();
                 return Some(RotationAttempt {
+                    success: true,
                     debug_text: format!(
                         "Kick {} {:?}->{:?}: success\n{}",
                         Self::rotation_direction_name(direction),
@@ -222,6 +224,7 @@ impl GameSession {
         }
 
         Some(RotationAttempt {
+            success: false,
             debug_text: format!(
                 "Kick {} {:?}->{:?}: failed\n{}",
                 Self::rotation_direction_name(direction),
