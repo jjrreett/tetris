@@ -11,7 +11,6 @@ mod utils;
 use utils::Vec2;
 
 mod engine;
-use engine::ActivePiece;
 use engine::GameBoard;
 use engine::GAME_SIZE;
 use engine::PREVIEW_QUEUE_SIZE;
@@ -39,20 +38,22 @@ const TILE_SIZE: Vec2<usize> = Vec2 { x: 3, y: 2 };
 const TILE_SYMBOLS: [[&str; TILE_SIZE.x]; TILE_SIZE.y] = [["┌", "─", "┐"], ["└", "─", "┘"]];
 // const TILE_CHARS: [[char; TILE_SIZE.x]; TILE_SIZE.y] = [['▛', '▀', '▜'], ['▙', '▅', '▟']];
 // const TILE_CHARS: [[char; TILE_SIZE.x]; TILE_SIZE.y] = [['▉', '▉', '▉'], ['▉', '▉', '▉']];
-const QUEUE_BOARD_WIDTH: usize = 4;
-const QUEUE_SLOT_HEIGHT: usize = 3;
-const QUEUE_ITEM_COUNT: usize = PREVIEW_QUEUE_SIZE + 1;
-const QUEUE_BOARD_HEIGHT: usize = QUEUE_SLOT_HEIGHT * QUEUE_ITEM_COUNT;
+const PREVIEW_BOARD_WIDTH: usize = 4;
+const PREVIEW_SLOT_HEIGHT: usize = 3;
+const HOLD_ITEM_COUNT: usize = 1;
+const QUEUE_ITEM_COUNT: usize = PREVIEW_QUEUE_SIZE;
+const HOLD_BOARD_HEIGHT: usize = PREVIEW_SLOT_HEIGHT * HOLD_ITEM_COUNT;
+const QUEUE_BOARD_HEIGHT: usize = PREVIEW_SLOT_HEIGHT * QUEUE_ITEM_COUNT;
 
 #[derive(Clone, Copy)]
-struct QueueBoard {
-    grid: [[Option<Colors>; QUEUE_BOARD_WIDTH]; QUEUE_BOARD_HEIGHT],
+struct PreviewBoard<const HEIGHT: usize> {
+    grid: [[Option<Colors>; PREVIEW_BOARD_WIDTH]; HEIGHT],
 }
 
-impl QueueBoard {
+impl<const HEIGHT: usize> PreviewBoard<HEIGHT> {
     fn new() -> Self {
         Self {
-            grid: [[None; QUEUE_BOARD_WIDTH]; QUEUE_BOARD_HEIGHT],
+            grid: [[None; PREVIEW_BOARD_WIDTH]; HEIGHT],
         }
     }
 
@@ -65,23 +66,23 @@ impl QueueBoard {
             .max()
             .map(|x| x + 1)
             .unwrap_or(0);
-        let x_offset = QUEUE_BOARD_WIDTH.saturating_sub(piece_width) / 2;
-        let y_offset = slot_idx * QUEUE_SLOT_HEIGHT;
+        let x_offset = PREVIEW_BOARD_WIDTH.saturating_sub(piece_width) / 2;
+        let y_offset = slot_idx * PREVIEW_SLOT_HEIGHT;
 
         for (piece_y, piece_x) in tetromino.blocks {
             let grid_y = y_offset + piece_y;
             let grid_x = x_offset + piece_x;
-            if grid_y < QUEUE_BOARD_HEIGHT && grid_x < QUEUE_BOARD_WIDTH {
+            if grid_y < HEIGHT && grid_x < PREVIEW_BOARD_WIDTH {
                 self.grid[grid_y][grid_x] = Some(tetromino.color);
             }
         }
     }
 }
 
-impl widgets::Widget for QueueBoard {
+impl<const HEIGHT: usize> widgets::Widget for PreviewBoard<HEIGHT> {
     fn render(self, area: tui::Rect, buf: &mut tui::Buffer) {
-        for char_y in 0..(TILE_SIZE.y * QUEUE_BOARD_HEIGHT) {
-            for char_x in 0..(TILE_SIZE.x * QUEUE_BOARD_WIDTH) {
+        for char_y in 0..(TILE_SIZE.y * HEIGHT) {
+            for char_x in 0..(TILE_SIZE.x * PREVIEW_BOARD_WIDTH) {
                 let grid_y = char_y / TILE_SIZE.y;
                 let grid_x = char_x / TILE_SIZE.x;
                 let tile_y = char_y % TILE_SIZE.y;
@@ -338,14 +339,19 @@ impl App {
     }
 
     fn make_frame(&self, frame: &mut tui::Frame) {
-        const MIN_SIZE: Vec2<u16> = Vec2 { x: 60, y: 48 };
+        let board_width_chars = (TILE_SIZE.x * GAME_SIZE.x) as u16;
+        let side_panel_width = (TILE_SIZE.x * PREVIEW_BOARD_WIDTH + 2) as u16;
+        let min_size = Vec2 {
+            x: board_width_chars + side_panel_width * 2,
+            y: 7 + (TILE_SIZE.y * GAME_SIZE.y) as u16 + 9,
+        };
 
         let frame_area = frame.size();
 
-        if frame_area.height < MIN_SIZE.y || frame_area.width < MIN_SIZE.x {
+        if frame_area.height < min_size.y || frame_area.width < min_size.x {
             let size_warning = format!(
                 "Required Terminal Size is {}x{}\nYour Terminal Size is {}x{}",
-                MIN_SIZE.x, MIN_SIZE.y, frame_area.width, frame_area.height
+                min_size.x, min_size.y, frame_area.width, frame_area.height
             );
             frame.render_widget(
                 widgets::Paragraph::new(size_warning).block(
@@ -362,38 +368,62 @@ impl App {
         let top_level_layout = tui::Layout::default()
             .direction(tui::Direction::Vertical)
             .constraints([
+                tui::Constraint::Length(7),
                 tui::Constraint::Length((TILE_SIZE.y * GAME_SIZE.y) as u16),
-                tui::Constraint::Min(10),
+                tui::Constraint::Length(9),
             ])
             .split(frame_area);
 
-        let debug_layout = top_level_layout[1];
-        let game_layout = top_level_layout[0];
+        let title_layout = top_level_layout[0];
+        let game_layout = top_level_layout[1];
+        let debug_layout = top_level_layout[2];
 
-        let board_width_chars = (TILE_SIZE.x * GAME_SIZE.x) as u16;
-        let wing_width = (game_layout.width - board_width_chars) / 2;
+        let gutter_width = game_layout
+            .width
+            .saturating_sub(board_width_chars + side_panel_width * 2)
+            / 2;
 
         let game_layout = tui::Layout::default()
             .direction(tui::Direction::Horizontal)
             .constraints([
-                tui::Constraint::Length(wing_width),
+                tui::Constraint::Length(gutter_width),
+                tui::Constraint::Length(side_panel_width),
                 tui::Constraint::Length(board_width_chars),
-                tui::Constraint::Length(wing_width),
+                tui::Constraint::Length(side_panel_width),
+                tui::Constraint::Length(gutter_width),
             ])
-            .split(top_level_layout[0]);
+            .split(game_layout);
 
-        let left = game_layout[0];
-        let board_layout = game_layout[1];
-        let right = game_layout[2];
+        let left_layout = game_layout[1];
+        let board_layout = game_layout[2];
+        let queue_layout = game_layout[3];
 
-        let queue_area_height = (QUEUE_BOARD_HEIGHT * TILE_SIZE.y + 2) as u16;
-        let left_sections = tui::Layout::default()
+        let left_layout = tui::Layout::default()
             .direction(tui::Direction::Vertical)
             .constraints([
-                tui::Constraint::Length(queue_area_height),
-                tui::Constraint::Min(0),
+                tui::Constraint::Length((TILE_SIZE.y * HOLD_BOARD_HEIGHT + 2) as u16),
+                tui::Constraint::Length(15),
             ])
-            .split(left);
+            .split(left_layout);
+
+        let hold_layout = left_layout[0];
+        let controls_layout = left_layout[1];
+
+        let title_contents = format!(
+            r#" _____ _____ ___________ _____ _____ 
+|_   _|  ___|_   _| ___ \_   _/  ___|
+  | | | |__   | | | |_/ / | | \ `--. 
+  | | |  __|  | | |    /  | |  `--. \
+  | | | |___  | | | |\ \ _| |_/\__/ /
+  \_/ \____/  \_/ \_| \_|\___/\____/ "#
+        );
+        // let title_layout = centered_rect((37 / title_layout.width * 100) as u16, 100, title_layout);
+        frame.render_widget(
+            widgets::Paragraph::new(title_contents)
+                .alignment(tui::Alignment::Center)
+                .block(widgets::Block::default()),
+            title_layout,
+        );
 
         let debug_contents = if self.show_kick_debug {
             format!(
@@ -413,15 +443,24 @@ impl App {
             debug_layout,
         );
 
-        let queue_block = widgets::Block::default()
-            .title("queue (hold + next)")
+        let hold_block = widgets::Block::default()
+            .title("hold")
             .borders(widgets::Borders::ALL);
-        let queue_inner = queue_block.inner(left_sections[0]);
-        frame.render_widget(queue_block, left_sections[0]);
+        let hold_inner = hold_block.inner(hold_layout);
+        frame.render_widget(hold_block, hold_layout);
+        frame.render_widget(self.hold_board_widget(), hold_inner);
+
+        let queue_block = widgets::Block::default()
+            .title("queue")
+            .borders(widgets::Borders::ALL);
+        let queue_inner = queue_block.inner(queue_layout);
+        frame.render_widget(queue_block, queue_layout);
         frame.render_widget(self.queue_board_widget(), queue_inner);
+
+        frame.render_widget(self.session.board(), board_layout);
         frame.render_widget(
             widgets::Paragraph::new(format!(
-                "Score: {}\nLines: {}\nLevel: {}\nCombo: {}\nB2B: {}",
+                "Score: {}\nLines: {}\nLevel: {}\nCombo: {}\nB2B: {}\n\nq: quit\nd: lock+spawn\nh/j/l: left/down/right\nH/L: rotate ccw/cw\nSpace: firm drop\nc: hold piece\nk: toggle kick debug",
                 self.session.score(),
                 self.session.lines_cleared(),
                 self.session.current_level(),
@@ -434,23 +473,11 @@ impl App {
             ))
             .block(
                 widgets::Block::default()
-                    .title("stats")
-                    .borders(widgets::Borders::ALL),
-            ),
-            left_sections[1],
-        );
-        frame.render_widget(
-            widgets::Paragraph::new(
-                "q: quit\nd: lock+spawn\nh/j/l: left/down/right\nH/L: rotate ccw/cw\nSpace: firm drop\nc: hold piece\nk: toggle kick debug",
-            )
-            .block(
-                widgets::Block::default()
                     .title("controls")
                     .borders(widgets::Borders::ALL),
             ),
-            right,
+            controls_layout,
         );
-        frame.render_widget(self.session.board(), board_layout);
 
         if self.session.phase() == SessionPhase::Start
             || self.session.phase() == SessionPhase::GameOver
@@ -479,11 +506,16 @@ impl App {
         }
     }
 
-    fn queue_board_widget(&self) -> QueueBoard {
-        let mut queue_board = QueueBoard::new();
+    fn hold_board_widget(&self) -> PreviewBoard<HOLD_BOARD_HEIGHT> {
+        let mut hold_board = PreviewBoard::new();
         if let Some(shape) = self.session.held_shape() {
-            queue_board.draw_piece_in_slot(0, shape);
+            hold_board.draw_piece_in_slot(0, shape);
         }
+        hold_board
+    }
+
+    fn queue_board_widget(&self) -> PreviewBoard<QUEUE_BOARD_HEIGHT> {
+        let mut queue_board = PreviewBoard::new();
         for (i, shape) in self
             .session
             .next_queue()
@@ -491,7 +523,7 @@ impl App {
             .take(PREVIEW_QUEUE_SIZE)
             .enumerate()
         {
-            queue_board.draw_piece_in_slot(i + 1, *shape);
+            queue_board.draw_piece_in_slot(i, *shape);
         }
         queue_board
     }
